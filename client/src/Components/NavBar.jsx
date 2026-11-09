@@ -6,12 +6,14 @@ import {
   SettingsRemoteRounded,
   VideocamRounded,
   LiveTvRounded,
+  ConnectedTvRounded,
 } from "@mui/icons-material";
 
 const links = [
   { to: "/", label: "Remote", icon: <SettingsRemoteRounded /> },
   { to: "/broadcast", label: "Broadcast", icon: <VideocamRounded /> },
   { to: "/watch", label: "Watch", icon: <LiveTvRounded /> },
+  { to: "/screens", label: "Screens", icon: <ConnectedTvRounded /> },
   { to: "/settings", label: "Settings", icon: <SettingsRounded /> },
 ];
 

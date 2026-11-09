@@ -95,12 +95,57 @@ app.post("/", handleKey);
 //
 // One broadcaster (the phone) per room and any number of watchers. Whichever
 // side joins first, the broadcaster is told about every watcher and creates
-// one peer connection per watcher.
+// one peer connection per watcher. Each channel is its own room
+// ("channel-1" … "channel-4"), so several phones can broadcast at once.
 
 const roomBroadcasters = new Map(); // roomId -> socket id
 // Rooms whose broadcaster is showing its Review screen instead of the camera,
 // so watchers that join mid-review know to show it as a review.
 const roomsInReview = new Set();
+
+const CHANNEL_IDS = ["1", "2", "3", "4"];
+const channelRoom = (id) => `channel-${id}`;
+
+// Which channels have a phone broadcasting, for the channel pickers.
+function channelState() {
+  return CHANNEL_IDS.map((id) => {
+    const room = channelRoom(id);
+    return {
+      id,
+      live: roomBroadcasters.has(room),
+      review: roomsInReview.has(room),
+      watchers: watchersIn(room).length,
+    };
+  });
+}
+
+function publishChannels() {
+  io.to("channel-listeners").emit("channels:state", channelState());
+}
+
+// --- Screens (TVs) and the phones that control them ----------------------
+//
+// Every Watch page registers as a screen with a stable id and a name it shows
+// on the TV. Phones on the Screens page list them, pick one and send it
+// commands (delay, channel, replay). The server only relays: the TV owns its
+// own replay buffer and reports its state back for the phones to show.
+
+const screens = new Map(); // screenId -> { socketId, name, state }
+
+function screenList() {
+  return [...screens.entries()].map(([id, screen]) => ({
+    id,
+    name: screen.name,
+    state: screen.state,
+  }));
+}
+
+function publishScreens() {
+  io.to("screen-controllers").emit("screens:list", screenList());
+}
+
+const cleanName = (name) =>
+  typeof name === "string" ? name.trim().slice(0, 40) : "";
 
 function watchersIn(roomId) {
   const ids = io.sockets.adapter.rooms.get(roomId) || new Set();
@@ -120,6 +165,51 @@ const relays = ["webrtc:offer", "webrtc:answer", "webrtc:ice"].map(relay);
 
 io.on("connection", (socket) => {
   relays.forEach((attach) => attach(socket));
+
+  socket.on("channels:subscribe", () => {
+    socket.join("channel-listeners");
+    socket.emit("channels:state", channelState());
+  });
+
+  socket.on("screen:register", ({ screenId, name, state } = {}) => {
+    if (typeof screenId !== "string" || !screenId || screenId.length > 64) {
+      return;
+    }
+    // A reload of the same TV takes over its old registration; the old
+    // socket's disconnect then leaves it alone (its socketId no longer
+    // matches).
+    socket.data.screenId = screenId;
+    screens.set(screenId, {
+      socketId: socket.id,
+      name: cleanName(name) || "TV",
+      state: state && typeof state === "object" ? state : {},
+    });
+    publishScreens();
+  });
+
+  socket.on("screen:state", ({ name, state } = {}) => {
+    const screen = screens.get(socket.data.screenId);
+    if (!screen || screen.socketId !== socket.id) return;
+    if (cleanName(name)) screen.name = cleanName(name);
+    if (state && typeof state === "object") screen.state = state;
+    publishScreens();
+  });
+
+  socket.on("screens:subscribe", () => {
+    socket.join("screen-controllers");
+    socket.emit("screens:list", screenList());
+  });
+
+  // A phone sends a command to one screen. The TV checks the command itself.
+  socket.on("screen:command", ({ screenId, type, value } = {}) => {
+    const screen = screens.get(screenId);
+    if (!screen || typeof type !== "string") return;
+    io.to(screen.socketId).emit("screen:command", {
+      type,
+      value,
+      fromId: socket.id,
+    });
+  });
 
   socket.on("webrtc:join", ({ roomId, role } = {}) => {
     if (!roomId || !["broadcaster", "watcher"].includes(role)) return;
@@ -151,6 +241,7 @@ io.on("connection", (socket) => {
         socket.emit("webrtc:review", { active: true });
       }
     }
+    publishChannels();
   });
 
   // The broadcaster opened or closed its Review screen.
@@ -162,9 +253,15 @@ io.on("connection", (socket) => {
     if (active) roomsInReview.add(roomId);
     else roomsInReview.delete(roomId);
     socket.to(roomId).emit("webrtc:review", { active: Boolean(active) });
+    publishChannels();
   });
 
   socket.on("disconnect", () => {
+    const { screenId } = socket.data;
+    if (screenId && screens.get(screenId)?.socketId === socket.id) {
+      screens.delete(screenId);
+      publishScreens();
+    }
     const { roomId, role } = socket.data;
     if (!roomId) return;
     if (role === "broadcaster") {
@@ -181,6 +278,7 @@ io.on("connection", (socket) => {
         });
       }
     }
+    publishChannels();
   });
 });
 

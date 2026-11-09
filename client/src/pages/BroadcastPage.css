@@ -480,3 +480,68 @@
     display: none;
   }
 }
+
+/* --- Full-quality recording ------------------------------------------- */
+
+.bc-pill--rec {
+  margin-right: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.bc-pill--rec .bc-pill-dot {
+  background: var(--tvh-live);
+  animation: bc-blink 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bc-pill--rec .bc-pill-dot {
+    animation: none;
+  }
+}
+
+.bc-controls .MuiIconButton-root.bc-recording {
+  border-color: var(--tvh-live);
+  background: var(--tvh-live);
+  color: var(--tvh-text);
+}
+
+.rec-intro {
+  margin: 0 0 12px;
+  color: var(--tvh-text-muted);
+  line-height: 1.45;
+}
+
+.rec-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rec-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--tvh-border);
+  border-radius: var(--tvh-radius-small);
+  background: var(--tvh-bg);
+}
+
+.rec-row__text {
+  flex: 1;
+  min-width: 140px;
+}
+
+.rec-row__title {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.rec-row__hint {
+  color: var(--tvh-text-muted);
+  font-size: 0.85rem;
+}

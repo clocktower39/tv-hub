@@ -20,8 +20,9 @@ import {
   supportsSenderParameters,
 } from "./capture";
 import { supportsWakeLock } from "./useWakeLock";
+import { CHANNELS } from "../webrtc";
 
-function Choice({ label, hint, value, options, onChange }) {
+function Choice({ label, hint, value, options, onChange, disabled = false }) {
   return (
     <div className="bc-setting">
       <div className="bc-setting-label">
@@ -32,6 +33,7 @@ function Choice({ label, hint, value, options, onChange }) {
         exclusive
         fullWidth
         size="small"
+        disabled={disabled}
         value={value}
         onChange={(_, next) => {
           if (next !== null) onChange(next);
@@ -47,7 +49,23 @@ function Choice({ label, hint, value, options, onChange }) {
   );
 }
 
-function BroadcastSettings({ settings, onChange, caps, cameraCount, onClose }) {
+function BroadcastSettings({
+  settings,
+  onChange,
+  caps,
+  cameraCount,
+  onClose,
+  live,
+  channels = [],
+}) {
+  // Channels another phone is already on (a second phone would take over).
+  const busy = new Set(
+    channels.filter((entry) => entry.live).map((entry) => entry.id)
+  );
+  const channelOptions = CHANNELS.map((id) => ({
+    value: id,
+    label: busy.has(id) && !(live && id === settings.channel) ? `${id} ●` : id,
+  }));
   const resolutions = availableResolutions(caps);
   const frameRates = availableFrameRates(caps).map((rate) => ({
     value: rate,
@@ -63,6 +81,18 @@ function BroadcastSettings({ settings, onChange, caps, cameraCount, onClose }) {
         </IconButton>
       </div>
 
+      <Choice
+        label="Channel"
+        hint={
+          live
+            ? "stop broadcasting to change"
+            : "● = another phone is on it; TVs pick the channel to show"
+        }
+        value={settings.channel}
+        options={channelOptions}
+        disabled={live}
+        onChange={(value) => onChange("channel", value)}
+      />
       {cameraCount !== 1 && (
         <Choice
           label="Camera"

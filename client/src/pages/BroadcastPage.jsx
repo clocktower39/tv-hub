@@ -12,6 +12,8 @@ import {
   FiberManualRecord,
   FlashlightOff,
   FlashlightOn,
+  RadioButtonCheckedRounded,
+  VideoLibraryRounded,
   Fullscreen,
   FullscreenExit,
   SlowMotionVideo,
@@ -23,7 +25,8 @@ import {
 } from "@mui/icons-material";
 import { io } from "socket.io-client";
 import { useServer } from "../context/ServerContext";
-import { ROOM_ID, getIceServers } from "../webrtc";
+import { channelRoom, getIceServers } from "../webrtc";
+import { useChannels } from "../hooks/useChannels";
 import { loadSettings, saveSettings } from "../broadcast/settings";
 import {
   applyContentHint,
@@ -45,19 +48,32 @@ import {
   LocalRecorder,
   supportsLocalRecording,
 } from "../broadcast/localRecorder";
+import {
+  SessionRecorder,
+  getUnsavedRecordings,
+  subscribeUnsaved,
+  supportsSessionRecording,
+} from "../broadcast/sessionRecorder";
+import RecordingsDialog from "../broadcast/RecordingsDialog";
 import "./BroadcastPage.css";
 
 const SIZE_KEYS = ["resolution", "frameRate", "orientation"];
 const SENDER_KEYS = ["maxBitrate", "motion"];
 
-function statusLabel(status, watcherCount) {
+function formatElapsed(ms) {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const minutes = Math.floor(total / 60);
+  return `${minutes}:${String(total % 60).padStart(2, "0")}`;
+}
+
+function statusLabel(status, watcherCount, channel) {
   switch (status) {
     case "idle":
       return "Ready";
     case "starting":
       return "Starting…";
     case "live":
-      return `LIVE · ${watcherCount} watching`;
+      return `LIVE · CH ${channel} · ${watcherCount} watching`;
     case "reconnecting":
       return "Reconnecting…";
     default:
@@ -120,6 +136,14 @@ function BroadcastPage() {
   const [notice, setNotice] = useState("");
   // { latest, previous } clips while the Review screen is open.
   const [review, setReview] = useState(null);
+  // Full-quality recording on the phone, see broadcast/sessionRecorder.js.
+  const [recordingSince, setRecordingSince] = useState(null);
+  const [, setClock] = useState(0);
+  const [unsaved, setUnsaved] = useState(getUnsavedRecordings);
+  const [recordingsOpen, setRecordingsOpen] = useState(
+    () => getUnsavedRecordings().length > 0
+  );
+  const channels = useChannels();
   const isLandscape = useMediaQuery("(orientation: landscape)");
 
   const videoRef = useRef(null);
@@ -141,6 +165,7 @@ function BroadcastPage() {
   // Local recording of the camera for Review, see localRecorder.js.
   const recorderRef = useRef(null);
   const reviewOpeningRef = useRef(false);
+  const sessionRecorderRef = useRef(null);
 
   const live = status === "live";
   useWakeLock(live && settings.keepAwake);
@@ -188,7 +213,29 @@ function BroadcastPage() {
     setWatcherCount(peersRef.current.size);
   };
 
+  // Ends the full-quality recording; it waits in the unsaved list.
+  const stopRecording = () => {
+    const session = sessionRecorderRef.current;
+    sessionRecorderRef.current = null;
+    setRecordingSince(null);
+    if (!session) return;
+    session.stop().then((recording) => {
+      if (recording) setRecordingsOpen(true);
+    });
+  };
+
+  const startRecording = () => {
+    const track = currentTrack();
+    if (!track || sessionRecorderRef.current) return;
+    const session = new SessionRecorder();
+    session.follow(track);
+    sessionRecorderRef.current = session;
+    setRecordingSince(Date.now());
+  };
+
   const teardown = () => {
+    // Before the camera stops, so the recording ends cleanly.
+    stopRecording();
     sessionRef.current += 1;
     mirrorRef.current?.stop();
     mirrorRef.current = null;
@@ -221,6 +268,7 @@ function BroadcastPage() {
       recorderRef.current ??= new LocalRecorder();
       recorderRef.current.follow(track);
     }
+    sessionRecorderRef.current?.follow(track);
 
     const nextCaps = readCapabilities(track);
     const trackSettings = track.getSettings();
@@ -497,7 +545,10 @@ function BroadcastPage() {
 
     // Re-joins after a reconnect too; the server forgets us on disconnect.
     socket.on("connect", () => {
-      socket.emit("webrtc:join", { roomId: ROOM_ID, role: "broadcaster" });
+      socket.emit("webrtc:join", {
+        roomId: channelRoom(settingsRef.current.channel),
+        role: "broadcaster",
+      });
       // The server forgets the review state on disconnect.
       if (mirrorRef.current) socket.emit("webrtc:review", { active: true });
       setStatus("live");
@@ -594,6 +645,15 @@ function BroadcastPage() {
     else setNotice("Nothing recorded yet. Film a little first.");
   };
 
+  useEffect(() => subscribeUnsaved(setUnsaved), []);
+
+  // Ticks the REC timer.
+  useEffect(() => {
+    if (!recordingSince) return undefined;
+    const id = setInterval(() => setClock((n) => n + 1), 1000);
+    return () => clearInterval(id);
+  }, [recordingSince]);
+
   const stopBroadcast = () => {
     teardown();
     setStatus("idle");
@@ -644,8 +704,14 @@ function BroadcastPage() {
       <div className="bc-top">
         <span className={`bc-pill bc-pill--${pillTone}`} role="status">
           <span className="bc-pill-dot" aria-hidden="true" />
-          {statusLabel(status, watcherCount)}
+          {statusLabel(status, watcherCount, settings.channel)}
         </span>
+        {recordingSince && (
+          <span className="bc-pill bc-pill--rec" role="status">
+            <span className="bc-pill-dot" aria-hidden="true" />
+            REC {formatElapsed(Date.now() - recordingSince)}
+          </span>
+        )}
         {statsLines.length > 0 && (
           <div className="bc-stats">
             {statsLines.map((line) => (
@@ -720,6 +786,30 @@ function BroadcastPage() {
         )}
 
         <div className="bc-controls-side">
+          {cameraOn && supportsSessionRecording && (
+            <IconButton
+              aria-label={
+                recordingSince
+                  ? "Stop full-quality recording"
+                  : "Record at full quality on this phone"
+              }
+              onClick={recordingSince ? stopRecording : startRecording}
+              className={recordingSince ? "bc-recording" : ""}
+            >
+              <RadioButtonCheckedRounded />
+            </IconButton>
+          )}
+          {unsaved.length > 0 && !recordingSince && (
+            <IconButton
+              aria-label={`${unsaved.length} recording${
+                unsaved.length > 1 ? "s" : ""
+              } to save`}
+              onClick={() => setRecordingsOpen(true)}
+              className="bc-active"
+            >
+              <VideoLibraryRounded />
+            </IconButton>
+          )}
           {cameraOn && supportsLocalRecording && (
             <IconButton aria-label="Review recording" onClick={openReview}>
               <SlowMotionVideo />
@@ -760,6 +850,8 @@ function BroadcastPage() {
           caps={cameraOn ? caps : null}
           cameraCount={cameraCount}
           onClose={() => setSettingsOpen(false)}
+          live={broadcasting}
+          channels={channels}
         />
       </Drawer>
 
@@ -773,6 +865,12 @@ function BroadcastPage() {
           onClose={() => setReview(null)}
         />
       )}
+
+      <RecordingsDialog
+        open={recordingsOpen && unsaved.length > 0}
+        recordings={unsaved}
+        onClose={() => setRecordingsOpen(false)}
+      />
 
       <Snackbar
         open={Boolean(notice)}

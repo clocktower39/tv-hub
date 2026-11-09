@@ -1,0 +1,215 @@
+/* Screens: pick a TV and control its channel, delay and replay. */
+.sc-page {
+  width: 100%;
+  max-width: 680px;
+  margin: 0 auto;
+}
+
+.sc-body {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding: 12px 16px 32px;
+}
+
+.sc-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sc-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 0 4px;
+  color: var(--tvh-text-muted);
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.sc-heading__value {
+  color: var(--tvh-accent);
+  font-size: 1rem;
+  letter-spacing: 0.02em;
+  text-transform: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.sc-hint {
+  margin: 0 4px;
+  color: var(--tvh-text-faint);
+  font-size: 0.85rem;
+  line-height: 1.4;
+}
+
+.sc-empty {
+  margin: 0;
+  padding: 20px 16px;
+  border: 1px dashed var(--tvh-border);
+  border-radius: var(--tvh-radius);
+  color: var(--tvh-text-muted);
+  line-height: 1.5;
+}
+
+/* --- TV list and the linked TV ---------------------------------------- */
+
+.sc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sc-list__item,
+.sc-linked {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 14px 16px;
+  border: 1px solid var(--tvh-border);
+  border-radius: var(--tvh-radius);
+  background: var(--tvh-surface);
+  color: var(--tvh-text);
+  font: inherit;
+  text-align: left;
+}
+
+.sc-list__item {
+  cursor: pointer;
+}
+
+.sc-list__item:active {
+  background: var(--tvh-surface-pressed);
+}
+
+.sc-list__item--linked {
+  border-color: var(--tvh-accent);
+}
+
+.sc-linked {
+  padding-right: 8px;
+}
+
+.sc-list__icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--tvh-radius-small);
+  background: var(--tvh-surface-raised);
+  color: var(--tvh-accent);
+}
+
+.sc-list__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sc-list__name {
+  font-weight: 700;
+  font-size: 1.05rem;
+}
+
+.sc-list__hint {
+  overflow: hidden;
+  color: var(--tvh-text-muted);
+  font-size: 0.9rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* --- Channel ---------------------------------------------------------- */
+
+.sc-channel.MuiToggleButton-root {
+  gap: 8px;
+  padding-block: 12px;
+  font-size: 1.1rem;
+  font-weight: 700;
+}
+
+.sc-channel__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--tvh-border);
+}
+
+.sc-channel__dot--live {
+  background: var(--tvh-live);
+}
+
+/* --- Delay ------------------------------------------------------------ */
+
+.sc-delay {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sc-delay__presets {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+.sc-chip {
+  min-width: 52px;
+  padding: 10px 12px;
+  border: 1px solid var(--tvh-border);
+  border-radius: 999px;
+  background: var(--tvh-surface);
+  color: var(--tvh-text);
+  font: inherit;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.sc-chip--active {
+  border-color: transparent;
+  background: var(--tvh-accent);
+  color: var(--tvh-on-accent);
+}
+
+/* --- Replay ----------------------------------------------------------- */
+
+.sc-timeline {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 4px;
+}
+
+.sc-time {
+  flex: none;
+  color: var(--tvh-text-muted);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.sc-transport {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+.sc-transport .MuiSvgIcon-root {
+  font-size: 2rem;
+}
+
+.sc-transport__play.MuiIconButton-root {
+  background: var(--tvh-surface-raised);
+}

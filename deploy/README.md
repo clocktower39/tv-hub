@@ -1,5 +1,42 @@
 # Running TV Hub on the Pi
 
+## Pi hotspot (when the venue Wi-Fi is weak)
+
+The Pi's built-in Wi-Fi can be its own access point. Phones join the Pi's
+network and stream straight to it, so video makes one short hop to the
+Pi instead of going through the venue's router. Show `/watch` on the
+Pi's own screen (the TV on its HDMI port) for the best result.
+
+```sh
+sudo deploy/hotspot.sh
+```
+
+It prints the network name, password and address to open on the phones
+(`https://10.42.0.1:5173`, or port 4173 for `yarn start`). It starts again by
+itself after a reboot. Turn it off with `sudo deploy/hotspot.sh off`.
+
+Things to know:
+
+- **5 GHz is the default** (`HOTSPOT_BAND=a`): much faster and less crowded
+  than 2.4 GHz. It needs the Wi-Fi country set
+  (`sudo raspi-config nonint do_wifi_country US`). A Pi 3 Model B (not B+)
+  only has 2.4 GHz: run with `HOTSPOT_BAND=bg`.
+- **No internet on the hotspot.** The Pi's only Wi-Fi radio is busy being the
+  access point, and TV Hub doesn't need the internet. Phones may say "No
+  internet connection": on Android tap *Stay connected* / *Keep Wi-Fi*; an
+  iPhone stays joined and uses mobile data for everything else.
+  To keep internet on the Pi as well, plug in a USB Wi-Fi adapter and use one
+  radio for each job (`HOTSPOT_IFACE` picks the hotspot's).
+- **Range.** Keep the Pi in the open and up high, near where the phones film.
+  The Pi's antenna is small; a metal case or a spot behind the TV cuts the
+  range a lot.
+- **Several phones at once.** Each phone broadcasts on its own channel (1–4),
+  and a phone only sends video while some TV is watching its channel. Two or
+  three phones at 2.5–5 Mbps each are fine on 5 GHz. Set *Max bitrate* in the
+  phone's camera settings if the picture stutters.
+- The TURN relay below isn't needed on the hotspot, since every device is on
+  the Pi's own network.
+
 ## TURN relay (coturn)
 
 Phones and TVs normally connect to each other directly. On some networks they

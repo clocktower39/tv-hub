@@ -1,5 +1,7 @@
 // Broadcaster capture and quality settings, persisted in localStorage.
 
+import { CHANNELS, DEFAULT_CHANNEL } from "../webrtc";
+
 const STORAGE_KEY = "tvc.broadcast.settings";
 
 // Presets are named by the short side of a 16:9 frame.
@@ -39,6 +41,7 @@ export const FACING_MODES = [
 ];
 
 export const DEFAULT_SETTINGS = {
+  channel: DEFAULT_CHANNEL,
   facingMode: "environment",
   resolution: 720,
   frameRate: 30,
@@ -49,6 +52,7 @@ export const DEFAULT_SETTINGS = {
 };
 
 const ALLOWED = {
+  channel: CHANNELS,
   facingMode: FACING_MODES.map((option) => option.value),
   resolution: RESOLUTIONS.map((option) => option.value),
   frameRate: FRAME_RATES,

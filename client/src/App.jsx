@@ -5,6 +5,7 @@ import ControllerPage from "./pages/ControllerPage";
 import SettingsPage from "./pages/SettingsPage";
 import BroadcastPage from "./pages/BroadcastPage";
 import WatchPage from "./pages/WatchPage";
+import ScreensPage from "./pages/ScreensPage";
 import "./App.css";
 
 function App() {
@@ -18,6 +19,7 @@ function App() {
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="/broadcast" element={<BroadcastPage />} />
         <Route path="/watch" element={<WatchPage />} />
+        <Route path="/screens" element={<ScreensPage />} />
       </Routes>
     </div>
   );

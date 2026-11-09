@@ -16,11 +16,13 @@ import {
   FullscreenRounded,
   FullscreenExitRounded,
   LinkedCameraRounded,
+  LiveTvRounded,
   PauseRounded,
   PlayArrowRounded,
   PlayCircleOutlineRounded,
   Replay10Rounded,
   SaveAltRounded,
+  SettingsRemoteRounded,
   SettingsRounded,
   StopCircleOutlined,
   TimerRounded,
@@ -28,11 +30,21 @@ import {
 import { Link } from "react-router-dom";
 import { io } from "socket.io-client";
 import { useServer } from "../context/ServerContext";
-import { ROOM_ID, getIceServers } from "../webrtc";
+import {
+  CHANNELS,
+  DEFAULT_CHANNEL,
+  channelRoom,
+  getIceServers,
+  isChannel,
+} from "../webrtc";
 import { useReplayPlayer } from "../replay/useReplayPlayer";
+import { channelLabel, useChannels } from "../hooks/useChannels";
+import { useScreenControl } from "../screens/useScreenControl";
 
 const CONTROLS_HIDE_MS = 3000;
 const DELAY_OPTIONS = [0, 5, 10, 15, 30, 60, 120];
+// Phones may ask for any delay up to this, not only the menu's steps.
+const MAX_DELAY_SECONDS = 300;
 const BUFFER_OPTIONS = [3, 5, 10];
 const SAVE_OPTIONS = [30, 60, 120];
 
@@ -49,7 +61,7 @@ const PILL_LABELS = {
 const STATUS_LABELS = {
   idle: "Stopped",
   connecting: "Connecting…",
-  "waiting for broadcast": "Waiting for the phone to start broadcasting",
+  "waiting for broadcast": "Waiting for a phone to broadcast on this channel",
   reconnecting: "Reconnecting…",
   watching: "Live",
   "connection failed": "Connection failed",
@@ -95,9 +107,20 @@ function readSource() {
   }
 }
 
+function readChannel() {
+  try {
+    const saved = localStorage.getItem("watch.channel");
+    return isChannel(saved) ? saved : DEFAULT_CHANNEL;
+  } catch {
+    return DEFAULT_CHANNEL;
+  }
+}
+
 function WatchPage() {
   const { socketURL, cameraURL, apiBase } = useServer();
   const [sourceSetting, setSourceSetting] = useState(readSource);
+  const [channel, setChannel] = useState(readChannel);
+  const channels = useChannels();
   const [cameraState, setCameraState] = useState("loading"); // loaded | error
   const [status, setStatus] = useState("idle");
   const [controlsVisible, setControlsVisible] = useState(true);
@@ -149,7 +172,10 @@ function WatchPage() {
     // The server tells the broadcaster about us whether it is already live or
     // starts later, so after joining we just wait for an offer.
     socket.on("connect", () => {
-      socket.emit("webrtc:join", { roomId: ROOM_ID, role: "watcher" });
+      socket.emit("webrtc:join", {
+        roomId: channelRoom(channel),
+        role: "watcher",
+      });
       setStatus("waiting for broadcast");
     });
     socket.on("disconnect", () => {
@@ -238,11 +264,12 @@ function WatchPage() {
   // Start on load so a TV in kiosk mode needs no click. teardown and
   // startWatching only touch refs, state setters and stable callbacks, so the
   // mount-time copies are safe.
+  // Re-runs on a channel change too: a new channel is a new broadcast.
   useEffect(() => {
     startWatching();
     return teardown;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [socketURL]);
+  }, [socketURL, channel]);
 
   // Controls fade out after a few idle seconds and come back on any activity.
   const revealControls = useCallback(() => {
@@ -279,6 +306,20 @@ function WatchPage() {
   useEffect(() => {
     setRecordingPaused(phoneReview);
   }, [phoneReview, setRecordingPaused]);
+
+  const chooseChannel = (next) => {
+    setMenu(null);
+    if (!isChannel(next) || next === channel) return;
+    // The replay buffer belongs to the old channel's broadcast.
+    endSession();
+    setPhoneReview(false);
+    setChannel(next);
+    try {
+      localStorage.setItem("watch.channel", next);
+    } catch {
+      // The choice just will not persist.
+    }
+  };
 
   const chooseSource = (next) => {
     setMenu(null);
@@ -358,12 +399,91 @@ function WatchPage() {
     isReplay && delayActive && tick && buffered < delaySetting;
   const paused = isReplay && tick?.paused && !delayBuilding && !tick?.stalled;
 
+  // --- Remote control from a phone (Screens page) ------------------------
+  const screenState = {
+    channel,
+    status,
+    source: isCamera ? "camera" : "phone",
+    review: showingReview,
+    supported: replay.supported,
+    hasReplay,
+    mode,
+    delaySetting,
+    delayActive,
+    delayBuilding: Boolean(delayBuilding),
+    paused: Boolean(paused),
+    behind: Math.round(behind),
+    buffered: Math.round(buffered),
+    bufferMinutes,
+  };
+
+  const runCommand = (type, value) => {
+    revealControls();
+    switch (type) {
+      case "setChannel":
+        chooseChannel(String(value));
+        break;
+      case "setSource":
+        if (value === "phone" || (value === "camera" && cameraURL)) {
+          chooseSource(value);
+        }
+        break;
+      case "setDelay": {
+        const seconds = Math.round(Number(value));
+        if (!replay.supported || isCamera) break;
+        if (Number.isFinite(seconds) && seconds >= 0) {
+          replay.chooseDelay(Math.min(seconds, MAX_DELAY_SECONDS));
+        }
+        break;
+      }
+      case "setBuffer":
+        if (BUFFER_OPTIONS.includes(Number(value))) {
+          replay.setBufferMinutes(Number(value));
+        }
+        break;
+      case "goLive":
+        if (hasReplay) goLive();
+        break;
+      case "togglePlay":
+        if (hasReplay) togglePlay();
+        break;
+      case "seekBy": {
+        const seconds = Number(value);
+        if (hasReplay && Number.isFinite(seconds)) {
+          seekBy(Math.max(-600, Math.min(600, seconds)));
+        }
+        break;
+      }
+      case "seekBehind": {
+        const seconds = Number(value);
+        if (hasReplay && tick && Number.isFinite(seconds)) {
+          replay.seekTo(tick.end - Math.max(0, seconds));
+        }
+        break;
+      }
+      case "start":
+        if (status === "idle") startWatching();
+        break;
+      case "stop":
+        if (status !== "idle") stopWatching();
+        break;
+      default:
+        break;
+    }
+  };
+
+  const screen = useScreenControl(screenState, runCommand);
+  const liveChannels = new Set(
+    channels.filter((entry) => entry.live).map((entry) => entry.id)
+  );
+
   let pill;
   if (showingReview) pill = "REVIEW · from phone";
   else if (isCamera) pill = cameraState === "loaded" ? "● IP CAMERA" : "IP camera";
   else if (isReplay && delayActive) pill = `DELAY ${formatDelay(delaySetting)}`;
   else if (isReplay) pill = `REPLAY −${formatTime(behind)}`;
   else pill = PILL_LABELS[status] ?? status;
+  if (!isCamera) pill = `CH ${channel} · ${pill}`;
 
   let message = null;
   if (isCamera) {
@@ -442,6 +562,15 @@ function WatchPage() {
           </IconButton>
         </Tooltip>
       </div>
+      {/* Phones on the Screens page pick this TV by this name. */}
+      <div
+        className={`watch-screen-name${
+          showControls || screen.remoteActive ? "" : " watch-pill--hidden"
+        }${screen.remoteActive ? " watch-screen-name--remote" : ""}`}
+      >
+        {screen.remoteActive && <SettingsRemoteRounded fontSize="inherit" />}
+        {screen.name}
+      </div>
       <div
         className={`watch-pill${
           sourceReady && !showReplay && !showingReview ? " watch-pill--live" : ""
@@ -519,6 +648,16 @@ function WatchPage() {
 
           <div className="watch-spacer" />
 
+          {!isCamera && (
+            <Button
+              className="watch-text-button"
+              startIcon={<LiveTvRounded />}
+              onClick={openMenu("channel")}
+              aria-haspopup="menu"
+            >
+              {channelLabel(channel)}
+            </Button>
+          )}
           {cameraURL && (
             <Button
               className="watch-text-button"
@@ -603,6 +742,27 @@ function WatchPage() {
         <MenuItem selected={isCamera} onClick={() => chooseSource("camera")}>
           IP camera
         </MenuItem>
+      </Menu>
+
+      <Menu
+        container={menuContainer}
+        anchorEl={menu?.anchor}
+        open={menu?.type === "channel"}
+        onClose={closeMenu}
+      >
+        <ListSubheader>Show this broadcast</ListSubheader>
+        {CHANNELS.map((id) => (
+          <MenuItem
+            key={id}
+            selected={id === channel}
+            onClick={() => chooseChannel(id)}
+          >
+            {channelLabel(id)}
+            {liveChannels.has(id) && (
+              <span className="watch-menu-live">● live</span>
+            )}
+          </MenuItem>
+        ))}
       </Menu>
 
       <Menu
