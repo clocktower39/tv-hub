@@ -13,6 +13,7 @@ import {
 } from "@mui/material";
 import {
   EditRounded,
+  PlayCircleOutlineRounded,
   Forward10Rounded,
   LinkOffRounded,
   PauseRounded,
@@ -26,31 +27,33 @@ import PageHeader from "../Components/PageHeader";
 import { useScreens } from "../screens/useScreens";
 import { useChannels } from "../hooks/useChannels";
 import { CHANNELS } from "../webrtc";
+import { formatDelay, formatTime } from "../lib/format";
+import {
+  BUFFER_OPTIONS,
+  DELAY_OPTIONS,
+  MAX_DELAY_SECONDS,
+} from "../replay/limits";
 import "./ScreensPage.css";
 
-const DELAY_PRESETS = [0, 5, 10, 15, 30, 60];
-const BUFFER_OPTIONS = [3, 5, 10];
-const MAX_DELAY_SECONDS = 300;
-
-function formatTime(seconds) {
-  const total = Math.max(0, Math.round(seconds));
-  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
-}
-
-function formatDelay(seconds) {
-  if (!seconds) return "Off";
-  if (seconds < 60) return `${seconds}s`;
-  return seconds % 60 ? formatTime(seconds) : `${seconds / 60} min`;
-}
+const PAIR_ERRORS = {
+  "wrong-code": "That's not the code on this TV. Check the top-right corner.",
+  locked: "Too many wrong codes. Wait a minute and try again.",
+  "no-answer": "The TV didn't answer. Is its Watch screen still open?",
+};
 
 // One line saying what the TV is showing right now.
 function describe(state) {
   if (!state || !state.status) return "Starting…";
   if (state.source === "camera") return "Showing the IP camera";
-  const channel = `Channel ${state.channel}`;
+  const channel =
+    state.source === "picam" ? "Pi camera" : `Channel ${state.channel}`;
   if (state.status === "idle") return `${channel} · stopped`;
   if (state.review) return `${channel} · showing the phone's Review`;
-  if (state.status !== "watching") return `${channel} · waiting for a phone`;
+  if (state.status !== "watching") {
+    return state.source === "picam"
+      ? `${channel} · starting`
+      : `${channel} · waiting for a phone`;
+  }
   if (state.mode === "replay" && state.delayActive) {
     if (state.delayBuilding) {
       return `${channel} · delay starts in ${Math.max(
@@ -102,6 +105,67 @@ function ScreenPicker({ screens, linkedId, onPick }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+// Enter the code shown on the TV, once per phone and TV.
+function PairDialog({ screen, onPair, onClose }) {
+  const [code, setCode] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const submit = async () => {
+    if (code.length !== 4 || busy) return;
+    setBusy(true);
+    setError("");
+    const result = await onPair(screen.id, code);
+    setBusy(false);
+    if (result.ok) onClose(true);
+    else setError(PAIR_ERRORS[result.reason] ?? PAIR_ERRORS["no-answer"]);
+  };
+
+  return (
+    <Dialog open onClose={() => onClose(false)} fullWidth maxWidth="xs">
+      <DialogTitle>Pair with {screen.name}</DialogTitle>
+      <DialogContent>
+        <p className="sc-dialog-text">
+          Enter the 4-digit code shown in the top-right corner of the TV.
+        </p>
+        <TextField
+          autoFocus
+          fullWidth
+          margin="dense"
+          label="Code"
+          value={code}
+          error={Boolean(error)}
+          helperText={error || " "}
+          slotProps={{
+            htmlInput: {
+              inputMode: "numeric",
+              pattern: "[0-9]*",
+              maxLength: 4,
+              autoComplete: "one-time-code",
+            },
+          }}
+          onChange={(event) =>
+            setCode(event.target.value.replace(/\D/g, "").slice(0, 4))
+          }
+          onKeyDown={(event) => {
+            if (event.key === "Enter") submit();
+          }}
+        />
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={() => onClose(false)}>Cancel</Button>
+        <Button
+          variant="contained"
+          disabled={code.length !== 4 || busy}
+          onClick={submit}
+        >
+          Pair
+        </Button>
+      </DialogActions>
+    </Dialog>
   );
 }
 
@@ -157,14 +221,29 @@ function ScreenControls({ screen, send, liveChannels }) {
 
   return (
     <>
+      {state.status === "idle" && (
+        <Button
+          variant="contained"
+          size="large"
+          startIcon={<PlayCircleOutlineRounded />}
+          onClick={() => send("start")}
+        >
+          Start watching on the TV
+        </Button>
+      )}
+
       <section className="sc-section" aria-labelledby="sc-channel">
         <h2 className="sc-heading" id="sc-channel">
-          Channel
+          Show
         </h2>
         <ToggleButtonGroup
           exclusive
           fullWidth
-          value={state.source === "camera" ? null : state.channel ?? null}
+          value={
+            state.source && state.source !== "phone"
+              ? null
+              : state.channel ?? null
+          }
           onChange={(_, next) => next && send("setChannel", next)}
         >
           {CHANNELS.map((id) => (
@@ -179,8 +258,24 @@ function ScreenControls({ screen, send, liveChannels }) {
             </ToggleButton>
           ))}
         </ToggleButtonGroup>
+        {(state.picamAvailable || state.cameraAvailable) && (
+          <ToggleButtonGroup
+            exclusive
+            fullWidth
+            value={state.source === "phone" ? null : state.source ?? null}
+            onChange={(_, next) => next && send("setSource", next)}
+          >
+            {state.picamAvailable && (
+              <ToggleButton value="picam">Pi camera</ToggleButton>
+            )}
+            {state.cameraAvailable && (
+              <ToggleButton value="camera">IP camera</ToggleButton>
+            )}
+          </ToggleButtonGroup>
+        )}
         <p className="sc-hint">
-          A red dot means a phone is broadcasting on that channel.
+          Numbers are phone channels; a red dot means a phone is broadcasting
+          on it.
         </p>
       </section>
 
@@ -198,7 +293,7 @@ function ScreenControls({ screen, send, liveChannels }) {
               <RemoveRounded />
             </IconButton>
             <div className="sc-delay__presets">
-              {DELAY_PRESETS.map((seconds) => (
+              {DELAY_OPTIONS.map((seconds) => (
                 <button
                   key={seconds}
                   type="button"
@@ -311,10 +406,13 @@ function ScreenControls({ screen, send, liveChannels }) {
 }
 
 function ScreensPage() {
-  const { screens, connected, linkedId, linked, link, send } = useScreens();
+  const { screens, connected, linkedId, linked, link, pair, isPaired, send } =
+    useScreens();
   const channels = useChannels();
   const [picking, setPicking] = useState(false);
   const [renaming, setRenaming] = useState(false);
+  // The TV being paired with, when the phone has no token for it yet.
+  const [pairing, setPairing] = useState(null);
   const liveChannels = new Set(
     channels.filter((entry) => entry.live).map((entry) => entry.id)
   );
@@ -336,7 +434,11 @@ function ScreensPage() {
               <span className="sc-list__name">{linked.name}</span>
               <span className="sc-list__hint">{describe(linked.state)}</span>
             </div>
-            <IconButton aria-label="Rename this TV" onClick={() => setRenaming(true)}>
+            <IconButton
+              aria-label="Rename this TV"
+              onClick={() => setRenaming(true)}
+              disabled={!isPaired(linked.id)}
+            >
               <EditRounded />
             </IconButton>
             <IconButton
@@ -359,8 +461,12 @@ function ScreensPage() {
               screens={screens}
               linkedId={linkedId}
               onPick={(id) => {
-                link(id);
-                setPicking(false);
+                if (isPaired(id)) {
+                  link(id);
+                  setPicking(false);
+                } else {
+                  setPairing(screens.find((screen) => screen.id === id));
+                }
               }}
             />
             <p className="sc-hint">
@@ -373,7 +479,15 @@ function ScreensPage() {
           </section>
         )}
 
-        {connected && linked && !picking && (
+        {connected && linked && !picking && !isPaired(linked.id) && (
+          <div className="sc-empty">
+            This phone isn&apos;t paired with {linked.name} any more (the TV
+            made a new code).{" "}
+            <Button onClick={() => setPairing(linked)}>Pair again</Button>
+          </div>
+        )}
+
+        {connected && linked && !picking && isPaired(linked.id) && (
           <ScreenControls
             key={linked.id}
             screen={linked}
@@ -382,6 +496,20 @@ function ScreensPage() {
           />
         )}
       </main>
+
+      {pairing && (
+        <PairDialog
+          screen={pairing}
+          onPair={pair}
+          onClose={(paired) => {
+            if (paired) {
+              link(pairing.id);
+              setPicking(false);
+            }
+            setPairing(null);
+          }}
+        />
+      )}
 
       {/* Mounted only while open, so it starts from the current name. */}
       {linked && renaming && (

@@ -34,8 +34,78 @@ Things to know:
   and a phone only sends video while some TV is watching its channel. Two or
   three phones at 2.5–5 Mbps each are fine on 5 GHz. Set *Max bitrate* in the
   phone's camera settings if the picture stutters.
+- **Phone remote.** The Watch screen shows the TV's name and a 4-digit code
+  in its top-right corner. A phone on the *Screens* tab enters that code once
+  to control that TV. *Settings → New code* on the TV unpairs every phone.
 - The TURN relay below isn't needed on the hotspot, since every device is on
   the Pi's own network.
+
+## Smart TVs (Samsung, LG, Roku, Android / Google TV)
+
+Besides HDMI-CEC, the Remote tab can drive smart TVs over the network,
+list their apps and open them, and run custom shortcut buttons. Tap the
+TV name at the top of the Remote tab, then **Add or manage smart TVs**:
+TV Hub scans the network (the TV must be on, on the same network as the
+Pi), or you can add one by IP address. TVs, pairings and shortcuts are
+saved on the Pi in `server/data/tvs.json`, so every phone shares them.
+
+| TV | Pairing | Turning it on | Apps |
+| --- | --- | --- | --- |
+| Samsung (2016+) | Tap **Pair**, then **Allow** on the TV | Wake-on-LAN; turn on *Settings → General → Network → Expert settings → Power on with mobile* | Opening works without pairing. 2016–2020 TVs list every app; newer ones (like a 2025 Crystal UHD) only report well-known apps, so add others as a shortcut by app ID |
+| LG webOS | Tap **Pair**, accept on the TV | Wake-on-LAN; turn on *Turn on via Wi-Fi* / *Mobile TV on* | Every app, with icons |
+| Roku | None. Set *Settings → System → Advanced system settings → Control by mobile apps* to **Permissive** | Works from standby | Every channel, with icons |
+| Android / Google TV | `sudo apt install -y adb` on the Pi, turn on *Developer options → Network debugging* on the TV, tap **Pair**, then allow (tick "Always allow") | Wakes from standby | Every launcher app, named from its package |
+
+Tips:
+
+- Give each TV a fixed IP address in the router (DHCP reservation), or
+  TV Hub loses it when the address changes. If it does, edit the TV in
+  the manager or remove and re-add it.
+- On the Pi hotspot, TVs need to join the hotspot network to be found.
+- Shortcut buttons run on the Pi, step by step: e.g. *Power on → Wait 5 s
+  → Open Spotify*. The **Apps** tab's pin icon makes a one-tap shortcut.
+- Keys a TV doesn't have are greyed out on the remote.
+
+## Pi camera module
+
+Browsers can't open a Pi camera module directly: Raspberry Pi OS runs it
+through libcamera, and browsers only list USB-style (UVC) webcams. So the
+Broadcast page on the Pi won't find it. Instead, TV Hub's server runs
+`rpicam-vid` itself and streams the picture to the Watch page, where delay
+and replay work just like with a phone.
+
+1. Install the camera tools (already there on most Raspberry Pi OS images):
+
+   ```sh
+   sudo apt install -y rpicam-apps
+   ```
+
+2. Restart TV Hub, then check everything in one go:
+
+   ```sh
+   deploy/check-camera.sh
+   ```
+
+3. On the TV's Watch screen pick **Source → Pi camera** (or tap *Pi camera*
+   on a phone's Screens tab).
+
+The camera only runs while some screen shows it, and stops a few seconds
+after. Close `rpicam-hello` and other camera apps first: only one program can
+use the camera at a time.
+
+Settings go in `server/.env`:
+
+| Variable | Default | |
+| --- | --- | --- |
+| `PICAM_WIDTH` / `PICAM_HEIGHT` | 1280 / 720 | picture size |
+| `PICAM_FPS` | 30 | frame rate |
+| `PICAM_QUALITY` | 80 | JPEG quality, 1–100 |
+| `PICAM_ARGS` | | extra `rpicam-vid` options, e.g. `--hflip --vflip` for an upside-down camera |
+
+Other TVs on the network can show the Pi camera too, but it's sent as a
+series of JPEGs (about 10–20 Mbps at 720p), so over Wi-Fi it's best kept to
+the Pi's own screen. Lower `PICAM_QUALITY` or the size if another TV needs
+it.
 
 ## TURN relay (coturn)
 

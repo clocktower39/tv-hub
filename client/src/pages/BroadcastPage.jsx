@@ -1,4 +1,4 @@
-import React, { useEffect, useEffectEvent, useRef, useState } from "react";
+import React, { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   Drawer,
   Fab,
@@ -14,6 +14,7 @@ import {
   FlashlightOn,
   RadioButtonCheckedRounded,
   VideoLibraryRounded,
+  PictureInPictureAltRounded,
   Fullscreen,
   FullscreenExit,
   SlowMotionVideo,
@@ -55,16 +56,13 @@ import {
   supportsSessionRecording,
 } from "../broadcast/sessionRecorder";
 import RecordingsDialog from "../broadcast/RecordingsDialog";
+import { formatDuration } from "../lib/format";
+import { publishBroadcast } from "../broadcast/liveStatus";
+import { pipSupported, togglePip, usePipActive } from "../lib/pip";
 import "./BroadcastPage.css";
 
 const SIZE_KEYS = ["resolution", "frameRate", "orientation"];
 const SENDER_KEYS = ["maxBitrate", "motion"];
-
-function formatElapsed(ms) {
-  const total = Math.max(0, Math.floor(ms / 1000));
-  const minutes = Math.floor(total / 60);
-  return `${minutes}:${String(total % 60).padStart(2, "0")}`;
-}
 
 function statusLabel(status, watcherCount, channel) {
   switch (status) {
@@ -124,6 +122,8 @@ function BroadcastPage() {
   const [settings, setSettings] = useState(loadSettings);
   const [status, setStatus] = useState("idle");
   const [watcherCount, setWatcherCount] = useState(0);
+  // Bumped when the camera stream object changes (for the mini preview).
+  const [streamVersion, setStreamVersion] = useState(0);
   const [cameraOn, setCameraOn] = useState(false);
   const [caps, setCaps] = useState(null);
   const [cameraCount, setCameraCount] = useState(0);
@@ -147,6 +147,13 @@ function BroadcastPage() {
   const isLandscape = useMediaQuery("(orientation: landscape)");
 
   const videoRef = useRef(null);
+  // The same element, as state, so PiP status can follow it.
+  const [videoElement, setVideoElement] = useState(null);
+  const pipActive = usePipActive(videoElement);
+  const attachVideo = useCallback((element) => {
+    videoRef.current = element;
+    setVideoElement(element);
+  }, []);
   // Orientation self-check, see checkOrientation below.
   const orientationCheckRef = useRef({ timer: null, flips: 0 });
   const socketRef = useRef(null);
@@ -169,6 +176,21 @@ function BroadcastPage() {
 
   const live = status === "live";
   useWakeLock(live && settings.keepAwake);
+  // Lets the nav bar and the mini preview on other tabs show the broadcast.
+  const stopRef = useRef(null);
+  useEffect(() => {
+    stopRef.current = stopBroadcast;
+  });
+  const [stopHandle] = useState(() => () => stopRef.current?.());
+  useEffect(() => {
+    publishBroadcast({
+      live: cameraOn,
+      stream: cameraOn ? streamRef.current : null,
+      label: statusLabel(status, watcherCount, settings.channel),
+      stop: stopHandle,
+    });
+  }, [cameraOn, status, watcherCount, settings.channel, streamVersion, stopHandle]);
+  useEffect(() => () => publishBroadcast(null), []);
 
   const currentTrack = () => streamRef.current?.getVideoTracks()[0] ?? null;
   // While Review is shown on the TV, watchers get the Review screen instead
@@ -227,8 +249,20 @@ function BroadcastPage() {
   const startRecording = () => {
     const track = currentTrack();
     if (!track || sessionRecorderRef.current) return;
-    const session = new SessionRecorder();
-    session.follow(track);
+    const session = new SessionRecorder({
+      // Ends the recording and keeps what was filmed, so REC never shows
+      // while nothing is being recorded.
+      onFailed: (message) => {
+        if (sessionRecorderRef.current !== session) return;
+        setNotice(`${message} What was recorded is ready to save.`);
+        stopRecording();
+      },
+    });
+    if (!session.follow(track)) {
+      session.stop();
+      setNotice("This browser can't record the camera.");
+      return;
+    }
     sessionRecorderRef.current = session;
     setRecordingSince(Date.now());
   };
@@ -261,6 +295,7 @@ function BroadcastPage() {
   const adoptStream = (stream) => {
     orientationCheckRef.current.flips = 0;
     streamRef.current = stream;
+    setStreamVersion((n) => n + 1);
     if (videoRef.current) videoRef.current.srcObject = stream;
     const track = stream.getVideoTracks()[0];
     applyContentHint(track, settingsRef.current);
@@ -268,7 +303,11 @@ function BroadcastPage() {
       recorderRef.current ??= new LocalRecorder();
       recorderRef.current.follow(track);
     }
-    sessionRecorderRef.current?.follow(track);
+    // A new camera track (switch, or restart after the tab was hidden).
+    if (sessionRecorderRef.current && !sessionRecorderRef.current.follow(track)) {
+      setNotice("Recording stopped: it couldn't continue on this camera.");
+      stopRecording();
+    }
 
     const nextCaps = readCapabilities(track);
     const trackSettings = track.getSettings();
@@ -660,6 +699,7 @@ function BroadcastPage() {
   };
 
   const broadcasting = cameraOn || status === "starting";
+  const canPip = pipSupported();
   const mirrored = cameraOn && facing === "user";
   const statsLines = formatStats(stats);
   const zoomCaps = cameraOn ? caps?.zoom : null;
@@ -680,7 +720,7 @@ function BroadcastPage() {
         className={`bc-video${mirrored ? " bc-video--mirror" : ""}${
           cameraOn ? "" : " bc-video--hidden"
         }`}
-        ref={videoRef}
+        ref={attachVideo}
         autoPlay
         muted
         playsInline
@@ -709,7 +749,7 @@ function BroadcastPage() {
         {recordingSince && (
           <span className="bc-pill bc-pill--rec" role="status">
             <span className="bc-pill-dot" aria-hidden="true" />
-            REC {formatElapsed(Date.now() - recordingSince)}
+            REC {formatDuration(Date.now() - recordingSince)}
           </span>
         )}
         {statsLines.length > 0 && (
@@ -813,6 +853,19 @@ function BroadcastPage() {
           {cameraOn && supportsLocalRecording && (
             <IconButton aria-label="Review recording" onClick={openReview}>
               <SlowMotionVideo />
+            </IconButton>
+          )}
+          {cameraOn && canPip && (
+            <IconButton
+              aria-label={pipActive ? "Close picture-in-picture" : "Picture-in-picture"}
+              onClick={() =>
+                togglePip(videoRef.current).catch((error) =>
+                  setNotice(`Picture-in-picture failed: ${error.message}`)
+                )
+              }
+              className={pipActive ? "bc-active" : ""}
+            >
+              <PictureInPictureAltRounded />
             </IconButton>
           )}
           {hasTorch && (

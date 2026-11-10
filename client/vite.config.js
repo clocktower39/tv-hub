@@ -9,8 +9,20 @@ import process from "node:process";
 // keeping everything on one origin.
 const target = process.env.TV_SERVER_URL || "http://localhost:8000";
 
+// When the browser goes away mid-response, close the request to the server
+// too. Without this the proxy keeps long responses (the Pi camera's MJPEG
+// stream) open forever, so the server thinks someone is still watching and
+// never releases the camera.
+function closeUpstreamWithClient(proxyServer) {
+  proxyServer.on("proxyReq", (proxyReq, req, res) => {
+    res.on("close", () => {
+      if (!res.writableEnded) proxyReq.destroy();
+    });
+  });
+}
+
 const proxy = {
-  "/api": { target, changeOrigin: true },
+  "/api": { target, changeOrigin: true, configure: closeUpstreamWithClient },
   "/socket.io": { target, changeOrigin: true, ws: true },
 };
 

@@ -6,16 +6,6 @@
   padding-bottom: calc(var(--tvh-nav-height) + env(safe-area-inset-bottom));
 }
 
-.bottom-nav.MuiBottomNavigation-root {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 1100;
-  height: calc(var(--tvh-nav-height) + env(safe-area-inset-bottom));
-  padding-bottom: env(safe-area-inset-bottom);
-}
-
 /* Watch page: full-viewport player for the TV. */
 .watch-screen {
   position: fixed;
@@ -245,4 +235,11 @@
   color: var(--tvh-live);
   font-size: 0.85em;
   font-weight: 700;
+}
+
+.watch-screen-code {
+  padding-left: 8px;
+  border-left: 1px solid currentColor;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
 }

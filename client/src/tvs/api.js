@@ -1,0 +1,52 @@
+// Calls to the server's /api/tvs routes. Each resolves to the JSON body or
+// throws an Error whose message is fit to show (the server writes them for
+// people), with .code from the server ("NOT_PAIRED", "OFFLINE", …).
+export async function tvApi(apiBase, path, { method = "GET", body } = {}) {
+  let response;
+  try {
+    response = await fetch(`${apiBase}/api/tvs${path}`, {
+      method,
+      cache: "no-store",
+      headers: body ? { "Content-Type": "application/json" } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    throw Object.assign(new Error("Can't reach the TV Hub server."), { code: "SERVER" });
+  }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw Object.assign(
+      new Error(data.error || `The server answered ${response.status}.`),
+      { code: data.code || null, status: response.status }
+    );
+  }
+  return data;
+}
+
+export const iconURL = (apiBase, tvId, appId) =>
+  `${apiBase}/api/tvs/${encodeURIComponent(tvId)}/apps/${encodeURIComponent(appId)}/icon`;
+
+export const TV_TYPES = [
+  {
+    type: "samsung",
+    label: "Samsung",
+    hint: "Pair, then press Allow on the TV. For turning the TV on, enable Settings → General → Network → Expert settings → Power on with mobile.",
+  },
+  {
+    type: "lg",
+    label: "LG webOS",
+    hint: "Pair, then accept the prompt on the TV. For turning the TV on, enable Turn on via Wi-Fi (or Mobile TV on).",
+  },
+  {
+    type: "roku",
+    label: "Roku",
+    hint: "No pairing. On the Roku set Settings → System → Advanced system settings → Control by mobile apps → Permissive.",
+  },
+  {
+    type: "android",
+    label: "Android / Google TV",
+    hint: "Turn on Developer options → Network debugging on the TV and install adb on the Pi (sudo apt install -y adb). Pair, then allow on the TV.",
+  },
+];
+
+export const typeInfo = (type) => TV_TYPES.find((entry) => entry.type === type);

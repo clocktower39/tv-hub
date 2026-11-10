@@ -48,7 +48,9 @@ if [[ -z $PASSWORD ]]; then
   PASSWORD=$(nmcli -s -g 802-11-wireless-security.psk connection show "$CON" 2>/dev/null || true)
 fi
 if [[ -z $PASSWORD ]]; then
-  PASSWORD=$(tr -dc 'a-km-z2-9' </dev/urandom | head -c 10)
+  # head closes the pipe once it has enough, so tr exits on SIGPIPE; with
+  # pipefail that would stop the script, hence the "|| true".
+  PASSWORD=$(LC_ALL=C tr -dc 'a-km-z2-9' </dev/urandom | head -c 10 || true)
 fi
 if (( ${#PASSWORD} < 8 )); then
   echo "HOTSPOT_PASSWORD must be at least 8 characters." >&2

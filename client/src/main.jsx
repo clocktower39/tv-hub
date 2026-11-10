@@ -5,6 +5,7 @@ import { CssBaseline, GlobalStyles, ThemeProvider } from "@mui/material";
 import "./index.css";
 import App from "./App.jsx";
 import { ServerProvider } from "./context/ServerContext";
+import { SocketProvider } from "./context/SocketProvider";
 import { theme, cssVariables } from "./theme";
 
 createRoot(document.getElementById("root")).render(
@@ -14,7 +15,9 @@ createRoot(document.getElementById("root")).render(
       <GlobalStyles styles={cssVariables()} />
       <BrowserRouter>
         <ServerProvider>
-          <App />
+          <SocketProvider>
+            <App />
+          </SocketProvider>
         </ServerProvider>
       </BrowserRouter>
     </ThemeProvider>

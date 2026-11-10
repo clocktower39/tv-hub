@@ -545,3 +545,22 @@
   color: var(--tvh-text-muted);
   font-size: 0.85rem;
 }
+
+/* Narrow phones: smaller side buttons so the row fits. */
+@media (max-width: 400px) and (orientation: portrait) {
+  .bc-controls {
+    gap: 4px;
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+
+  .bc-controls .MuiIconButton-root {
+    width: 44px;
+    height: 44px;
+  }
+
+  .bc-main-button.MuiFab-root {
+    min-width: 112px;
+    padding: 0 16px;
+  }
+}

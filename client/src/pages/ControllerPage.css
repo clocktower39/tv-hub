@@ -4,9 +4,9 @@
 
 .remote-page {
   /* Key and pad sizes, bounded by width and by height. */
-  --key: clamp(48px, min(14vw, 7.6dvh), 68px);
+  --key: clamp(48px, min(14vw, 7.2dvh), 68px);
   --key-small: max(48px, calc(var(--key) * 0.86));
-  --dpad: clamp(176px, min(72vw, 100dvh - 460px), 320px);
+  --dpad: clamp(176px, min(72vw, 100dvh - 540px), 320px);
   --remote-gap: clamp(10px, 2.2dvh, 22px);
 
   display: flex;

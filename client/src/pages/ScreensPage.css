@@ -213,3 +213,9 @@
 .sc-transport__play.MuiIconButton-root {
   background: var(--tvh-surface-raised);
 }
+
+.sc-dialog-text {
+  margin: 0 0 8px;
+  color: var(--tvh-text-muted);
+  line-height: 1.45;
+}

@@ -5,6 +5,8 @@ const http = require("http");
 const { Server } = require("socket.io");
 const crypto = require("crypto");
 const CecController = require("cec-controller");
+const { PiCamera } = require("./piCamera");
+const { createTvHub } = require("./tv");
 
 const PORT = process.env.PORT || 8000;
 const useCec = process.env.USE_CEC !== "false";
@@ -55,6 +57,18 @@ async function handleKey(req, res) {
   }
 }
 
+// --- Smart TVs (see tv/index.js) ------------------------------------------
+
+const tvHub = createTvHub({
+  io,
+  getCec: () => cecDevice,
+  cecMode: () => {
+    if (!useCec) return "disabled";
+    return cecDevice ? "ready" : "starting";
+  },
+});
+app.use("/api/tvs", tvHub.router);
+
 // --- TURN relay credentials ----------------------------------------------
 //
 // When two devices can't reach each other directly (another subnet, guest
@@ -78,6 +92,25 @@ app.get("/api/ice", (req, res) => {
     .digest("base64");
   res.json({ turn: { port: TURN_PORT, username, credential, expires } });
 });
+
+// --- Raspberry Pi camera module (see piCamera.js) ------------------------
+
+const piCamera = new PiCamera();
+if (piCamera.available) {
+  console.log(`Pi camera: using ${piCamera.status().tool} when watched.`);
+}
+
+app.get("/api/picam/status", (req, res) => res.json(piCamera.status()));
+app.get("/api/picam/stream.mjpeg", (req, res) => piCamera.serve(req, res));
+
+// The camera is a child process; don't leave it holding the camera.
+for (const signal of ["SIGINT", "SIGTERM", "SIGUSR2"]) {
+  process.on(signal, () => {
+    piCamera.stopNow();
+    tvHub.close();
+    process.exit(0);
+  });
+}
 
 // Lets the UI show whether key presses will reach the TV.
 app.get("/api/status", (req, res) => {
@@ -103,12 +136,13 @@ const roomBroadcasters = new Map(); // roomId -> socket id
 // so watchers that join mid-review know to show it as a review.
 const roomsInReview = new Set();
 
-const CHANNEL_IDS = ["1", "2", "3", "4"];
-const channelRoom = (id) => `channel-${id}`;
+// Shared with the client so both sides agree on the channel list.
+const CHANNELS = require("../shared/channels.json");
+const channelRoom = (id) => `${CHANNELS.roomPrefix}${id}`;
 
 // Which channels have a phone broadcasting, for the channel pickers.
 function channelState() {
-  return CHANNEL_IDS.map((id) => {
+  return CHANNELS.ids.map((id) => {
     const room = channelRoom(id);
     return {
       id,
@@ -126,18 +160,25 @@ function publishChannels() {
 // --- Screens (TVs) and the phones that control them ----------------------
 //
 // Every Watch page registers as a screen with a stable id and a name it shows
-// on the TV. Phones on the Screens page list them, pick one and send it
-// commands (delay, channel, replay). The server only relays: the TV owns its
-// own replay buffer and reports its state back for the phones to show.
+// on the TV. Phones on the Screens page list them, pair with one using the
+// code shown on that TV, and send it commands (delay, channel, replay).
+//
+// The server only relays. The TV owns its replay buffer, checks the pairing
+// code, hands out tokens and checks the token on every command, so pairings
+// survive a server restart. The server's part is making sure only the TV
+// that first registered a screen id can speak for it: each TV registers with
+// a secret key, and a different key for a known id is refused.
 
 const screens = new Map(); // screenId -> { socketId, name, state }
+const screenKeys = new Map(); // screenId -> key, kept after disconnects
+
+const isId = (value) =>
+  typeof value === "string" && value.length > 0 && value.length <= 64;
+
+const toEntry = (id, screen) => ({ id, name: screen.name, state: screen.state });
 
 function screenList() {
-  return [...screens.entries()].map(([id, screen]) => ({
-    id,
-    name: screen.name,
-    state: screen.state,
-  }));
+  return [...screens.entries()].map(([id, screen]) => toEntry(id, screen));
 }
 
 function publishScreens() {
@@ -146,6 +187,21 @@ function publishScreens() {
 
 const cleanName = (name) =>
   typeof name === "string" ? name.trim().slice(0, 40) : "";
+
+// The screen this socket registered, if it still owns it.
+function ownScreen(socket) {
+  const screenId = socket.data.screenId;
+  const screen = screens.get(screenId);
+  return screen && screen.socketId === socket.id ? { screenId, screen } : null;
+}
+
+function dropScreen(socket) {
+  const own = ownScreen(socket);
+  socket.data.screenId = null;
+  if (!own) return;
+  screens.delete(own.screenId);
+  publishScreens();
+}
 
 function watchersIn(roomId) {
   const ids = io.sockets.adapter.rooms.get(roomId) || new Set();
@@ -170,10 +226,18 @@ io.on("connection", (socket) => {
     socket.join("channel-listeners");
     socket.emit("channels:state", channelState());
   });
+  socket.on("channels:unsubscribe", () => socket.leave("channel-listeners"));
 
-  socket.on("screen:register", ({ screenId, name, state } = {}) => {
-    if (typeof screenId !== "string" || !screenId || screenId.length > 64) {
+  socket.on("screen:register", ({ screenId, key, name, state } = {}) => {
+    if (!isId(screenId) || !isId(key)) return;
+    const knownKey = screenKeys.get(screenId);
+    if (knownKey && knownKey !== key) {
+      socket.emit("screen:rejected", { screenId });
       return;
+    }
+    screenKeys.set(screenId, key);
+    if (socket.data.screenId && socket.data.screenId !== screenId) {
+      dropScreen(socket);
     }
     // A reload of the same TV takes over its old registration; the old
     // socket's disconnect then leaves it alone (its socketId no longer
@@ -187,28 +251,52 @@ io.on("connection", (socket) => {
     publishScreens();
   });
 
+  socket.on("screen:unregister", () => dropScreen(socket));
+
+  // Only the changed screen goes out, not the whole list.
   socket.on("screen:state", ({ name, state } = {}) => {
-    const screen = screens.get(socket.data.screenId);
-    if (!screen || screen.socketId !== socket.id) return;
-    if (cleanName(name)) screen.name = cleanName(name);
-    if (state && typeof state === "object") screen.state = state;
-    publishScreens();
+    const own = ownScreen(socket);
+    if (!own) return;
+    if (cleanName(name)) own.screen.name = cleanName(name);
+    if (state && typeof state === "object") own.screen.state = state;
+    io.to("screen-controllers").emit(
+      "screens:update",
+      toEntry(own.screenId, own.screen)
+    );
   });
 
   socket.on("screens:subscribe", () => {
     socket.join("screen-controllers");
     socket.emit("screens:list", screenList());
   });
+  socket.on("screens:unsubscribe", () => socket.leave("screen-controllers"));
 
-  // A phone sends a command to one screen. The TV checks the command itself.
-  socket.on("screen:command", ({ screenId, type, value } = {}) => {
+  // Phone -> TV: pairing attempts and commands. The TV checks them.
+  socket.on("screen:pair", ({ screenId, code } = {}) => {
+    const screen = screens.get(screenId);
+    if (!screen || typeof code !== "string") return;
+    io.to(screen.socketId).emit("screen:pair", {
+      code: code.slice(0, 16),
+      fromId: socket.id,
+    });
+  });
+
+  socket.on("screen:command", ({ screenId, token, type, value } = {}) => {
     const screen = screens.get(screenId);
     if (!screen || typeof type !== "string") return;
     io.to(screen.socketId).emit("screen:command", {
+      token,
       type,
       value,
       fromId: socket.id,
     });
+  });
+
+  // TV -> phone: the answer to a pairing attempt or a refused command.
+  socket.on("screen:reply", ({ targetId, ...reply } = {}) => {
+    const own = ownScreen(socket);
+    if (!own || typeof targetId !== "string") return;
+    io.to(targetId).emit("screen:reply", { ...reply, screenId: own.screenId });
   });
 
   socket.on("webrtc:join", ({ roomId, role } = {}) => {
@@ -257,11 +345,7 @@ io.on("connection", (socket) => {
   });
 
   socket.on("disconnect", () => {
-    const { screenId } = socket.data;
-    if (screenId && screens.get(screenId)?.socketId === socket.id) {
-      screens.delete(screenId);
-      publishScreens();
-    }
+    dropScreen(socket);
     const { roomId, role } = socket.data;
     if (!roomId) return;
     if (role === "broadcaster") {

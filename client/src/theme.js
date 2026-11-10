@@ -45,8 +45,9 @@ export function cssVariables() {
       "--tvh-radius": `${tokens.radius}px`,
       "--tvh-radius-small": `${tokens.radiusSmall}px`,
       "--tvh-font": tokens.font,
-      // Height of the bottom nav, so pages can keep content clear of it.
-      "--tvh-nav-height": "64px",
+      // Space the floating nav takes at the bottom (bar plus its margin),
+      // so pages can keep content clear of it.
+      "--tvh-nav-height": "84px",
     },
   };
 }

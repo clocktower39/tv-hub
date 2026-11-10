@@ -1,47 +1,72 @@
-// A TV's identity for remote control: a stable id and the name it shows on
-// screen so a phone can tell which TV it is linking to. Both live in the
-// TV browser's localStorage.
+// A TV's identity for remote control, kept in the TV browser's localStorage:
+//
+//   id      stable id phones link to
+//   key     secret the TV registers with, so no other device can take its id
+//   name    shown on the TV and in the phones' list
+//   code    pairing code shown on the TV; a phone must enter it once
+//   tokens  phones that entered the code (each holds one of these)
 
-const ID_KEY = "screen.id";
-const NAME_KEY = "screen.name";
-// No 0/O or 1/I, so the code reads cleanly from across the gym.
-const CODE_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const STORAGE_KEY = "screen.identity";
+const LEGACY_ID_KEY = "screen.id";
+const LEGACY_NAME_KEY = "screen.name";
+const MAX_TOKENS = 20;
+// No 0/O or 1/I, so names read cleanly from across the gym.
+const LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
-function randomCode(length) {
+export function randomString(length, alphabet = LETTERS) {
   const values = crypto.getRandomValues(new Uint32Array(length));
-  return [...values].map((v) => CODE_LETTERS[v % CODE_LETTERS.length]).join("");
+  return [...values].map((v) => alphabet[v % alphabet.length]).join("");
 }
 
-function read(key) {
+export const newPairingCode = () => randomString(4, "0123456789");
+
+function read() {
   try {
-    return localStorage.getItem(key);
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+    if (saved && typeof saved === "object") return saved;
   } catch {
-    return null;
+    // Fall through to a fresh identity.
+  }
+  try {
+    return {
+      id: localStorage.getItem(LEGACY_ID_KEY),
+      name: localStorage.getItem(LEGACY_NAME_KEY),
+    };
+  } catch {
+    return {};
   }
 }
 
-function write(key, value) {
+export function saveScreenIdentity(identity) {
   try {
-    localStorage.setItem(key, value);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(identity));
   } catch {
-    // Without storage the TV gets a new id after a reload; phones re-link.
+    // Without storage the TV gets a new identity after a reload; phones
+    // pair again.
   }
 }
 
 export function loadScreenIdentity() {
-  let id = read(ID_KEY);
-  if (!id) {
-    id = randomCode(12);
-    write(ID_KEY, id);
-  }
-  let name = read(NAME_KEY);
-  if (!name) {
-    name = `TV ${randomCode(3)}`;
-    write(NAME_KEY, name);
-  }
-  return { id, name };
+  const saved = read();
+  const identity = {
+    id: typeof saved.id === "string" && saved.id ? saved.id : randomString(12),
+    key: typeof saved.key === "string" && saved.key ? saved.key : randomString(24),
+    name:
+      typeof saved.name === "string" && saved.name
+        ? saved.name
+        : `TV ${randomString(3)}`,
+    code: /^\d{4}$/.test(saved.code) ? saved.code : newPairingCode(),
+    tokens: Array.isArray(saved.tokens)
+      ? saved.tokens.filter((token) => typeof token === "string")
+      : [],
+  };
+  saveScreenIdentity(identity);
+  return identity;
 }
 
-export function saveScreenName(name) {
-  write(NAME_KEY, name);
+export function addToken(identity, token) {
+  return {
+    ...identity,
+    tokens: [...identity.tokens, token].slice(-MAX_TOKENS),
+  };
 }

@@ -1,5 +1,4 @@
 import React from "react";
-import { BottomNavigation, BottomNavigationAction } from "@mui/material";
 import { Link, useLocation } from "react-router-dom";
 import {
   SettingsRounded,
@@ -8,6 +7,8 @@ import {
   LiveTvRounded,
   ConnectedTvRounded,
 } from "@mui/icons-material";
+import { useBroadcastLive } from "../broadcast/liveStatus";
+import "./NavBar.css";
 
 const links = [
   { to: "/", label: "Remote", icon: <SettingsRemoteRounded /> },
@@ -17,8 +18,11 @@ const links = [
   { to: "/settings", label: "Settings", icon: <SettingsRounded /> },
 ];
 
+// A floating pill of tabs. The current tab widens to show its name; the
+// Broadcast tab turns red ("Live") while this phone is broadcasting.
 function NavBar() {
   const { pathname } = useLocation();
+  const live = useBroadcastLive();
   // The watch page is a full-screen player for the TV.
   if (pathname.startsWith("/watch")) return null;
 
@@ -27,18 +31,31 @@ function NavBar() {
       ?.to ?? "/";
 
   return (
-    <BottomNavigation className="bottom-nav" value={current} showLabels>
-      {links.map((link) => (
-        <BottomNavigationAction
-          key={link.to}
-          component={Link}
-          to={link.to}
-          value={link.to}
-          label={link.label}
-          icon={link.icon}
-        />
-      ))}
-    </BottomNavigation>
+    <nav className="pillnav" aria-label="Main">
+      <div className="pillnav__bar">
+        {links.map((link) => {
+          const active = link.to === current;
+          const isLive = live && link.to === "/broadcast";
+          return (
+            <Link
+              key={link.to}
+              to={link.to}
+              className={`pillnav__tab${active ? " pillnav__tab--active" : ""}${
+                isLive ? " pillnav__tab--live" : ""
+              }`}
+              aria-current={active ? "page" : undefined}
+              aria-label={isLive ? `${link.label} (live)` : link.label}
+            >
+              <span className="pillnav__icon" aria-hidden="true">
+                {link.icon}
+                {isLive && <span className="pillnav__dot" />}
+              </span>
+              <span className="pillnav__label">{isLive ? "Live" : link.label}</span>
+            </Link>
+          );
+        })}
+      </div>
+    </nav>
   );
 }
 

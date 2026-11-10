@@ -1,8 +1,11 @@
+import channelConfig from "../../shared/channels.json";
+
 // Each channel is a separate broadcast (its own signalling room), so several
 // phones can be live at once and each TV picks which one to show.
-export const CHANNELS = ["1", "2", "3", "4"];
-export const DEFAULT_CHANNEL = "1";
-export const channelRoom = (id) => `channel-${id}`;
+// The list is shared with the server (shared/channels.json).
+export const CHANNELS = channelConfig.ids;
+export const DEFAULT_CHANNEL = CHANNELS[0];
+export const channelRoom = (id) => `${channelConfig.roomPrefix}${id}`;
 export const isChannel = (id) => CHANNELS.includes(id);
 
 // Public STUN only helps across the internet; on a LAN peers connect directly

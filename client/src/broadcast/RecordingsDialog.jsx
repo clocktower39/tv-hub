@@ -12,19 +12,10 @@ import {
   IosShareRounded,
 } from "@mui/icons-material";
 import { discardRecording } from "./sessionRecorder";
+import { formatDuration } from "../lib/format";
 
 function pad(value) {
   return String(value).padStart(2, "0");
-}
-
-function formatLength(ms) {
-  const total = Math.max(0, Math.round(ms / 1000));
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const seconds = total % 60;
-  return hours
-    ? `${hours}:${pad(minutes)}:${pad(seconds)}`
-    : `${minutes}:${pad(seconds)}`;
 }
 
 function formatSize(bytes) {
@@ -78,25 +69,29 @@ function download(file) {
 function RecordingRow({ recording }) {
   const [files] = useState(() => toFiles(recording));
   const [confirmDiscard, setConfirmDiscard] = useState(false);
-  const [saved, setSaved] = useState(false);
-  const shareable = canShareFiles(files);
+  const [shared, setShared] = useState(false);
+  // Indexes of parts downloaded one by one (no share sheet, or it failed).
+  const [downloaded, setDownloaded] = useState(() => new Set());
+  const [perPart, setPerPart] = useState(() => !canShareFiles(files));
   const bytes = files.reduce((sum, file) => sum + file.size, 0);
   const started = new Date(recording.startedAt);
+  const saved = shared || downloaded.size === files.length;
 
   // Share opens the phone's share sheet (on iPhone: "Save Video" puts it in
-  // Photos). Without it, each part downloads.
-  const save = async () => {
-    if (shareable) {
-      try {
-        await navigator.share({ files });
-        setSaved(true);
-        return;
-      } catch (error) {
-        if (error.name === "AbortError") return;
-      }
+  // Photos). Without it, each part gets its own button: browsers block
+  // several downloads started by one tap.
+  const share = async () => {
+    try {
+      await navigator.share({ files });
+      setShared(true);
+    } catch (error) {
+      if (error.name !== "AbortError") setPerPart(true);
     }
-    files.forEach(download);
-    setSaved(true);
+  };
+
+  const downloadPart = (index) => {
+    download(files[index]);
+    setDownloaded((current) => new Set(current).add(index));
   };
 
   return (
@@ -104,7 +99,7 @@ function RecordingRow({ recording }) {
       <div className="rec-row__text">
         <div className="rec-row__title">
           {started.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}{" "}
-          · {formatLength(recording.endedAt - recording.startedAt)}
+          · {formatDuration(recording.endedAt - recording.startedAt)}
         </div>
         <div className="rec-row__hint">
           {formatSize(bytes)}
@@ -122,13 +117,26 @@ function RecordingRow({ recording }) {
       >
         {confirmDiscard ? "Discard?" : saved ? "Done" : "Discard"}
       </Button>
-      <Button
-        variant="contained"
-        startIcon={shareable ? <IosShareRounded /> : <FileDownloadRounded />}
-        onClick={save}
-      >
-        Save
-      </Button>
+      {perPart ? (
+        files.map((file, index) => (
+          <Button
+            key={file.name}
+            variant={downloaded.has(index) ? "outlined" : "contained"}
+            startIcon={<FileDownloadRounded />}
+            onClick={() => downloadPart(index)}
+          >
+            {files.length > 1 ? `Part ${index + 1}` : "Save"}
+          </Button>
+        ))
+      ) : (
+        <Button
+          variant="contained"
+          startIcon={<IosShareRounded />}
+          onClick={share}
+        >
+          Save
+        </Button>
+      )}
     </li>
   );
 }

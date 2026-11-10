@@ -20,6 +20,8 @@ const MIME_TYPES = [
 ];
 const CHUNK_MS = 1000;
 const MIN_PART_MS = 500;
+// An encoder that fails sooner than this after starting isn't retried.
+const RETRY_AFTER_MS = 2000;
 // Enough for a clean picture of fast movement without filling the phone:
 // about 12 Mbps at 1080p30, 5.5 Mbps at 720p30.
 const BITS_PER_PIXEL_FRAME = 0.2;
@@ -81,9 +83,12 @@ if (typeof window !== "undefined") {
 // --- Recording ---------------------------------------------------------
 
 export class SessionRecorder {
-  constructor() {
+  // onFailed(message) is called when recording stops working partway (the
+  // encoder gave up, or a new part couldn't start). What was recorded until
+  // then is still saved by stop().
+  constructor({ onFailed } = {}) {
     this.mimeType = pickMimeType();
-    this.parts = [];
+    this.onFailed = onFailed;
     this.current = null;
     this.pending = [];
     this.startedAt = Date.now();
@@ -93,11 +98,12 @@ export class SessionRecorder {
   }
 
   // Records `track`; a different track than the current one starts a part.
+  // Returns false when recording couldn't start.
   follow(track) {
-    if (this.stopped || !track) return;
-    if (this.current?.track === track) return;
+    if (this.stopped || !track) return false;
+    if (this.current?.track === track) return true;
     this.endPart();
-    this.startPart(track);
+    return this.startPart(track);
   }
 
   // Ends the recording and adds it to the unsaved list. Resolves to it, or to
@@ -121,57 +127,70 @@ export class SessionRecorder {
     return recording;
   }
 
-  elapsedMs() {
-    return Date.now() - this.startedAt;
-  }
-
   // --- internals ---------------------------------------------------------
+
+  fail(message) {
+    if (!this.stopped) this.onFailed?.(message);
+  }
 
   checkRollover() {
     const part = this.current;
     if (!part || part.track.readyState !== "live") return;
     if (frameSize(part.track) !== part.size) {
       this.endPart();
-      this.startPart(part.track);
+      if (!this.startPart(part.track)) {
+        this.fail("Recording stopped when the picture size changed.");
+      }
     }
   }
 
+  // Starts a part on `track`. Returns false (and records nothing) when the
+  // browser refuses.
   startPart(track) {
-    if (this.stopped || !track || track.readyState !== "live") return;
-    let recorder;
-    try {
-      recorder = new MediaRecorder(new MediaStream([track]), {
-        ...(this.mimeType ? { mimeType: this.mimeType } : {}),
-        videoBitsPerSecond: bitrateFor(track),
-      });
-    } catch (error) {
-      console.warn("Recording unavailable", error);
-      return;
-    }
+    if (this.stopped || !track || track.readyState !== "live") return false;
     const part = {
-      recorder,
+      recorder: null,
       track,
       chunks: [],
       size: frameSize(track),
       startedAt: Date.now(),
     };
-    recorder.ondataavailable = (event) => {
-      if (event.data?.size) part.chunks.push(event.data);
-    };
-    const done = new Promise((resolve) => {
-      recorder.onstop = () => {
-        resolve(this.toClip(part));
-        // Stopped by itself (track ended): carry on when the camera returns.
-        if (this.current === part) this.current = null;
+    try {
+      const recorder = new MediaRecorder(new MediaStream([track]), {
+        ...(this.mimeType ? { mimeType: this.mimeType } : {}),
+        videoBitsPerSecond: bitrateFor(track),
+      });
+      part.recorder = recorder;
+      recorder.ondataavailable = (event) => {
+        if (event.data?.size) part.chunks.push(event.data);
       };
-    });
-    recorder.onerror = (event) => {
-      console.warn("Recording error", event.error ?? event);
-      if (recorder.state !== "inactive") recorder.stop();
-    };
-    this.pending.push(done);
-    recorder.start(CHUNK_MS);
+      part.done = new Promise((resolve) => {
+        recorder.onstop = () => {
+          resolve(this.toClip(part));
+          if (this.current !== part) return;
+          // Stopped by itself. A camera that ended (tab hidden) comes back as
+          // a new track and follow() starts the next part; a live track means
+          // the encoder gave up, so try again unless it gave up straight away.
+          this.current = null;
+          if (track.readyState !== "live") return;
+          const ranLongEnough = Date.now() - part.startedAt > RETRY_AFTER_MS;
+          if (!ranLongEnough || !this.startPart(track)) {
+            this.fail("The phone stopped recording.");
+          }
+        };
+      });
+      recorder.onerror = (event) => {
+        console.warn("Recording error", event.error ?? event);
+        if (recorder.state !== "inactive") recorder.stop();
+      };
+      recorder.start(CHUNK_MS);
+    } catch (error) {
+      console.warn("Recording unavailable", error);
+      return false;
+    }
+    this.pending.push(part.done);
     this.current = part;
+    return true;
   }
 
   endPart() {

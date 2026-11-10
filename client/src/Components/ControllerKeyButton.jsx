@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useServer } from "../context/ServerContext";
 import { sendKey } from "./remote/sendKey";
 import { useKeyFeedback } from "./remote/keyFeedback";
+import { useRemoteTarget } from "./remote/remoteTarget";
 
 const HOLD_DELAY_MS = 400;
 const REPEAT_EVERY_MS = 150;
@@ -20,6 +21,8 @@ const ControllerKeyButton = ({
 }) => {
   const { apiBase } = useServer();
   const report = useKeyFeedback();
+  const target = useRemoteTarget();
+  const unsupported = target ? !target.supports(keyName) : false;
   const [pressed, setPressed] = useState(false);
   const [failed, setFailed] = useState(false);
   const holdTimer = useRef(null);
@@ -45,7 +48,9 @@ const ControllerKeyButton = ({
   const press = async () => {
     navigator.vibrate?.(10);
     inFlight.current = true;
-    const result = await sendKey(apiBase, keyName);
+    const result = target
+      ? await target.send(keyName)
+      : await sendKey(apiBase, keyName);
     inFlight.current = false;
     if (result.ok) return;
 
@@ -90,6 +95,8 @@ const ControllerKeyButton = ({
       title={label}
       data-pressed={pressed || undefined}
       data-failed={failed || undefined}
+      data-unsupported={unsupported || undefined}
+      disabled={unsupported}
       onPointerDown={handlePointerDown}
       onPointerUp={release}
       onPointerLeave={release}
