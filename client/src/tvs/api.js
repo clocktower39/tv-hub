@@ -23,8 +23,12 @@ export async function tvApi(apiBase, path, { method = "GET", body } = {}) {
   return data;
 }
 
-export const iconURL = (apiBase, tvId, appId) =>
-  `${apiBase}/api/tvs/${encodeURIComponent(tvId)}/apps/${encodeURIComponent(appId)}/icon`;
+// The TV's address is in the URL so a TV moved to another address doesn't
+// show the old one's cached icons.
+export const iconURL = (apiBase, tv, appId) =>
+  `${apiBase}/api/tvs/${encodeURIComponent(tv.id)}/apps/${encodeURIComponent(
+    appId
+  )}/icon?host=${encodeURIComponent(tv.host ?? "")}`;
 
 export const TV_TYPES = [
   {

@@ -12,14 +12,14 @@ function hue(text) {
   return sum;
 }
 
-export function AppIcon({ tvId, app, size = 56 }) {
+export function AppIcon({ tv, app, size = 56 }) {
   const { apiBase } = useServer();
   const [broken, setBroken] = useState(false);
   if (app.icon && !broken) {
     return (
       <img
         className="tvc-app__img"
-        src={iconURL(apiBase, tvId, app.id)}
+        src={iconURL(apiBase, tv, app.id)}
         alt=""
         width={size}
         height={size}
@@ -106,7 +106,7 @@ function AppGrid({ target, apps, buttons, onPin }) {
               disabled={opening === app.id}
               aria-label={`Open ${app.name} on the TV`}
             >
-              <AppIcon tvId={target.id} app={app} />
+              <AppIcon tv={target} app={app} />
               <span className="tvc-app__name">{app.name}</span>
             </button>
             <IconButton

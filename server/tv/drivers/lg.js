@@ -185,7 +185,7 @@ class LgTV {
           return;
         }
         const wait = this.pending.get(message.id);
-        if (!wait) return;
+        if (!wait || wait.socket !== socket) return;
         this.pending.delete(message.id);
         clearTimeout(wait.timer);
         if (message.type === "error" || message.payload?.returnValue === false) {
@@ -206,7 +206,9 @@ class LgTV {
           this.pointer?.close();
           this.pointer = null;
         }
+        // Only this socket's requests; a replacement may already be open.
         for (const [id, wait] of this.pending) {
+          if (wait.socket !== socket) continue;
           clearTimeout(wait.timer);
           wait.reject(new Error("The TV closed the connection."));
           this.pending.delete(id);
@@ -229,7 +231,7 @@ class LgTV {
         this.pending.delete(id);
         reject(new Error("The TV didn't answer."));
       }, REPLY_TIMEOUT_MS);
-      this.pending.set(id, { resolve, reject, timer });
+      this.pending.set(id, { socket, resolve, reject, timer });
       socket.send(JSON.stringify({ type: "request", id, uri, ...(payload ? { payload } : {}) }));
     });
   }

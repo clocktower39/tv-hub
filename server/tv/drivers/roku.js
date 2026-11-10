@@ -89,11 +89,16 @@ class RokuTV {
   async post(path) {
     const response = await http(`${this.base}${path}`, { method: "POST" });
     if (response.status === 403) {
-      throw new Error(
-        "The Roku blocked it. Set Settings → System → Advanced system settings → Control by mobile apps to Permissive."
+      throw Object.assign(
+        new Error(
+          "The Roku blocked it. Set Settings → System → Advanced system settings → Control by mobile apps to Permissive."
+        ),
+        { code: "DENIED", answered: true }
       );
     }
-    if (!response.ok) throw new Error(`The Roku answered ${response.status}.`);
+    if (!response.ok) {
+      throw Object.assign(new Error(`The Roku answered ${response.status}.`), { answered: true });
+    }
   }
 
   async key(id) {
@@ -102,8 +107,11 @@ class RokuTV {
     try {
       await this.post(`/keypress/${code}`);
     } catch (error) {
-      // A Roku TV in deep standby isn't listening; try waking it.
-      if (id.startsWith("power") && this.tv.mac) return wake(this.tv.mac);
+      // A Roku TV in deep standby isn't listening; try waking it. Not for
+      // power-off, and not when the Roku answered (it's awake and said no).
+      if (id !== "power-off" && id.startsWith("power") && !error.answered && this.tv.mac) {
+        return wake(this.tv.mac);
+      }
       throw error;
     }
     return undefined;

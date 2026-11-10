@@ -9,6 +9,9 @@
 
 const RECONNECT_MS = 1500;
 const STALL_MS = 3000;
+// No bytes at all for this long and the connection is presumed dead (a
+// half-open socket after a Wi-Fi drop never errors by itself): reconnect.
+const DEAD_MS = 8000;
 const HEADER_END = [13, 10, 13, 10]; // \r\n\r\n
 const MAX_HEADER_BYTES = 1024;
 
@@ -61,6 +64,7 @@ export function startPiCameraStream(url, { onStatus } = {}) {
   let decoding = false;
   let queued = null; // newest frame waiting while one decodes
   let reconnectTimer = null;
+  let lastByteAt = 0; // while a read is running; 0 between reads
 
   const setStatus = (next, detail) => {
     if (stopped || next === status) return;
@@ -102,6 +106,7 @@ export function startPiCameraStream(url, { onStatus } = {}) {
 
   const read = async () => {
     controller = new AbortController();
+    lastByteAt = performance.now();
     let response;
     try {
       response = await fetch(url, { cache: "no-store", signal: controller.signal });
@@ -122,6 +127,7 @@ export function startPiCameraStream(url, { onStatus } = {}) {
         return "error";
       }
       if (chunk.done || stopped) return "ended";
+      lastByteAt = performance.now();
       buffer = concat(buffer, chunk.value);
 
       for (;;) {
@@ -150,6 +156,7 @@ export function startPiCameraStream(url, { onStatus } = {}) {
     setStatus("connecting");
     while (!stopped) {
       const result = await read();
+      lastByteAt = 0;
       if (stopped) return;
       if (result === "unavailable") {
         setStatus("unavailable");
@@ -165,6 +172,10 @@ export function startPiCameraStream(url, { onStatus } = {}) {
   const stallTimer = setInterval(() => {
     if (status === "live" && performance.now() - lastFrameAt > STALL_MS) {
       setStatus("stalled");
+    }
+    if (lastByteAt && performance.now() - lastByteAt > DEAD_MS) {
+      lastByteAt = 0;
+      controller?.abort(); // read() then fails and run() reconnects
     }
   }, 1000);
 

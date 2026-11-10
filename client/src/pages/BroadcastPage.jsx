@@ -117,7 +117,9 @@ function lockOrientation(orientation) {
   }
 }
 
-function BroadcastPage() {
+// `visible` is false while another tab is showing (the page stays mounted
+// so the broadcast keeps going); display-only timers pause then.
+function BroadcastPage({ visible = true }) {
   const { socketURL, apiBase } = useServer();
   const [settings, setSettings] = useState(loadSettings);
   const [status, setStatus] = useState("idle");
@@ -485,9 +487,10 @@ function BroadcastPage() {
     return () => document.removeEventListener("visibilitychange", handler);
   }, [cameraOn]);
 
-  // What the camera delivers and what the encoder actually sends.
+  // What the camera delivers and what the encoder actually sends. Only
+  // while on screen.
   useEffect(() => {
-    if (!cameraOn) return undefined;
+    if (!cameraOn || !visible) return undefined;
     let last = null;
     const timer = setInterval(async () => {
       const track = streamRef.current?.getVideoTracks()[0];
@@ -518,7 +521,7 @@ function BroadcastPage() {
       setStats({ capture, send });
     }, 1000);
     return () => clearInterval(timer);
-  }, [cameraOn]);
+  }, [cameraOn, visible]);
 
   // Leaving fullscreen with the system back gesture also leaves immersive mode.
   useEffect(() => {
@@ -688,10 +691,10 @@ function BroadcastPage() {
 
   // Ticks the REC timer.
   useEffect(() => {
-    if (!recordingSince) return undefined;
+    if (!recordingSince || !visible) return undefined;
     const id = setInterval(() => setClock((n) => n + 1), 1000);
     return () => clearInterval(id);
-  }, [recordingSince]);
+  }, [recordingSince, visible]);
 
   const stopBroadcast = () => {
     teardown();

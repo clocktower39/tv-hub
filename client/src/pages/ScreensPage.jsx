@@ -37,7 +37,7 @@ import "./ScreensPage.css";
 
 const PAIR_ERRORS = {
   "wrong-code": "That's not the code on this TV. Check the top-right corner.",
-  locked: "Too many wrong codes. Wait a minute and try again.",
+  locked: "Too many tries from this phone. Wait a few minutes and try again.",
   "no-answer": "The TV didn't answer. Is its Watch screen still open?",
 };
 

@@ -16,14 +16,16 @@ export const useAppSocketConnected = () =>
 
 // Joins a server-side subscription ("channels" or "screens") on `socket`,
 // counted so two users of the same socket don't unsubscribe each other.
-// Resubscribes after reconnects. Returns the release function.
+// Every new user asks again (joining twice is harmless), since the server
+// only sends its snapshot in reply to a subscribe. Resubscribes after
+// reconnects. Returns the release function.
 export function subscribe(socket, name) {
   socket.subscriptions ??= new Map();
   const count = socket.subscriptions.get(name) ?? 0;
   socket.subscriptions.set(name, count + 1);
   const join = () => socket.emit(`${name}:subscribe`);
   socket.on("connect", join);
-  if (count === 0 && socket.connected) join();
+  if (socket.connected) join();
   return () => {
     socket.off("connect", join);
     const left = socket.subscriptions.get(name) - 1;

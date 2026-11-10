@@ -117,10 +117,10 @@ class SamsungTV {
         power: device.PowerState === "standby" ? "standby" : "on",
         model: device.modelName || null,
         name: decodeName(device.name || name) || null,
-        paired: Boolean(this.tv.auth?.token) || device.TokenAuthSupport !== "true",
+        paired: this.paired,
       };
     } catch {
-      return { online: false, power: "off", paired: Boolean(this.tv.auth?.token) };
+      return { online: false, power: "off", paired: this.paired };
     }
   }
 
@@ -187,6 +187,10 @@ class SamsungTV {
           const token = message.data?.token;
           if (token && token !== this.tv.auth?.token) {
             this.saveAuth({ auth: { ...this.tv.auth, token } });
+          } else if (!token && !this.tv.auth?.token && !this.tv.auth?.allowed) {
+            // TVs without token auth (2016-2017) just let us in; remember
+            // that they did.
+            this.saveAuth({ auth: { ...this.tv.auth, allowed: true } });
           }
           this.socket = socket;
           finish();
@@ -199,7 +203,7 @@ class SamsungTV {
         } else if (message.event === "ms.channel.timeOut") {
           finish(Object.assign(new Error("Nobody answered the pop-up on the TV."), { code: "TIMEOUT" }));
         } else {
-          this.deliver(message);
+          this.deliver(socket, message);
         }
       });
       socket.on("error", (error) => finish(error));
@@ -208,7 +212,9 @@ class SamsungTV {
           this.socket = null;
           this.ready = null;
         }
-        for (const wait of this.waiting.splice(0)) {
+        // Only this socket's requests; a replacement may already be open.
+        for (const wait of this.waiting.filter((entry) => entry.socket === socket)) {
+          this.waiting.splice(this.waiting.indexOf(wait), 1);
           clearTimeout(wait.timer);
           wait.reject(new Error("The TV closed the connection."));
         }
@@ -222,8 +228,10 @@ class SamsungTV {
     this.idleTimer = setTimeout(() => this.close(), IDLE_CLOSE_MS);
   }
 
-  deliver(message) {
-    const index = this.waiting.findIndex((wait) => wait.event === message.event);
+  deliver(socket, message) {
+    const index = this.waiting.findIndex(
+      (wait) => wait.socket === socket && wait.event === message.event
+    );
     if (index < 0) return;
     const [wait] = this.waiting.splice(index, 1);
     clearTimeout(wait.timer);
@@ -234,9 +242,10 @@ class SamsungTV {
     const socket = await this.connect();
     const reply = replyEvent
       ? new Promise((resolve, reject) => {
-          const wait = { event: replyEvent, resolve, reject };
+          const wait = { socket, event: replyEvent, resolve, reject };
           wait.timer = setTimeout(() => {
-            this.waiting.splice(this.waiting.indexOf(wait), 1);
+            const index = this.waiting.indexOf(wait);
+            if (index >= 0) this.waiting.splice(index, 1);
             reject(Object.assign(new Error("The TV didn't answer."), { code: "TIMEOUT" }));
           }, REPLY_TIMEOUT_MS);
           this.waiting.push(wait);
@@ -260,7 +269,12 @@ class SamsungTV {
   async key(id) {
     if (id === "power-on") {
       const state = await this.info();
-      if (state.power === "standby" && this.paired) return this.sendKey("KEY_POWER");
+      if (state.power === "standby") {
+        if (this.paired) return this.sendKey("KEY_POWER");
+        // Unpaired, the only way in from standby is Wake-on-LAN.
+        if (this.tv.mac) return wake(this.tv.mac);
+        this.requirePairing();
+      }
       if (state.online) return undefined;
       return wake(this.tv.mac);
     }
@@ -290,7 +304,7 @@ class SamsungTV {
   }
 
   get paired() {
-    return Boolean(this.tv.auth?.token);
+    return Boolean(this.tv.auth?.token || this.tv.auth?.allowed);
   }
 
   requirePairing() {

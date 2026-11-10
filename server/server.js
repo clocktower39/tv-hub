@@ -4,9 +4,12 @@ const cors = require("cors");
 const http = require("http");
 const { Server } = require("socket.io");
 const crypto = require("crypto");
+const fs = require("fs");
+const path = require("path");
 const CecController = require("cec-controller");
 const { PiCamera } = require("./piCamera");
 const { createTvHub } = require("./tv");
+const { DATA_DIR } = require("./tv/store");
 
 const PORT = process.env.PORT || 8000;
 const useCec = process.env.USE_CEC !== "false";
@@ -170,10 +173,70 @@ function publishChannels() {
 // a secret key, and a different key for a known id is refused.
 
 const screens = new Map(); // screenId -> { socketId, name, state }
-const screenKeys = new Map(); // screenId -> key, kept after disconnects
 
 const isId = (value) =>
   typeof value === "string" && value.length > 0 && value.length <= 64;
+
+// screenId -> key, saved to disk so a restart doesn't let another device
+// claim a known TV's id before the real TV reconnects.
+const SCREEN_KEYS_FILE = path.join(DATA_DIR, "screens.json");
+const screenKeys = new Map(loadScreenKeys());
+let savingKeys = Promise.resolve();
+
+function loadScreenKeys() {
+  try {
+    const data = JSON.parse(fs.readFileSync(SCREEN_KEYS_FILE, "utf8"));
+    return Object.entries(data.keys || {}).filter(
+      ([id, key]) => isId(id) && isId(key)
+    );
+  } catch (error) {
+    if (error.code !== "ENOENT") {
+      console.warn(`Screens: couldn't read ${SCREEN_KEYS_FILE}:`, error.message);
+    }
+    return [];
+  }
+}
+
+function saveScreenKeys() {
+  const text = JSON.stringify({ keys: Object.fromEntries(screenKeys) }, null, 2);
+  savingKeys = savingKeys
+    .then(async () => {
+      await fs.promises.mkdir(DATA_DIR, { recursive: true });
+      const temp = `${SCREEN_KEYS_FILE}.tmp`;
+      await fs.promises.writeFile(temp, text, { mode: 0o600 });
+      await fs.promises.rename(temp, SCREEN_KEYS_FILE);
+    })
+    .catch((error) => console.error("Screens: couldn't save keys:", error.message));
+}
+
+// Pairing attempts per phone (by address) per screen, so guessing the
+// 4-digit code takes months and one phone can't lock out the others.
+const PAIR_LIMITS = [
+  { windowMs: 60_000, max: 5 },
+  { windowMs: 60 * 60_000, max: 15 },
+];
+const pairAttempts = new Map(); // `${address}|${screenId}` -> [timestamps]
+
+function allowPairAttempt(address, screenId) {
+  const now = Date.now();
+  const longest = PAIR_LIMITS[PAIR_LIMITS.length - 1].windowMs;
+  const id = `${address}|${screenId}`;
+  const recent = (pairAttempts.get(id) || []).filter((at) => now - at < longest);
+  const allowed = PAIR_LIMITS.every(
+    ({ windowMs, max }) => recent.filter((at) => now - at < windowMs).length < max
+  );
+  if (allowed) recent.push(now);
+  pairAttempts.set(id, recent);
+  return allowed;
+}
+
+setInterval(() => {
+  const longest = PAIR_LIMITS[PAIR_LIMITS.length - 1].windowMs;
+  for (const [id, times] of pairAttempts) {
+    if (!times.some((at) => Date.now() - at < longest)) pairAttempts.delete(id);
+  }
+}, 10 * 60_000).unref();
+
 
 const toEntry = (id, screen) => ({ id, name: screen.name, state: screen.state });
 
@@ -235,7 +298,10 @@ io.on("connection", (socket) => {
       socket.emit("screen:rejected", { screenId });
       return;
     }
-    screenKeys.set(screenId, key);
+    if (!knownKey) {
+      screenKeys.set(screenId, key);
+      saveScreenKeys();
+    }
     if (socket.data.screenId && socket.data.screenId !== screenId) {
       dropScreen(socket);
     }
@@ -275,6 +341,10 @@ io.on("connection", (socket) => {
   socket.on("screen:pair", ({ screenId, code } = {}) => {
     const screen = screens.get(screenId);
     if (!screen || typeof code !== "string") return;
+    if (!allowPairAttempt(socket.handshake.address, screenId)) {
+      socket.emit("screen:reply", { type: "pair", ok: false, reason: "locked", screenId });
+      return;
+    }
     io.to(screen.socketId).emit("screen:pair", {
       code: code.slice(0, 16),
       fromId: socket.id,

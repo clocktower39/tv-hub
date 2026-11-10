@@ -74,6 +74,18 @@ function createTvHub({ io, getCec, cecMode }) {
   const iconCache = new Map(); // `${id}/${app}` -> { type, data }
 
   const persist = () => store.save(data);
+
+  // Forgets what we learned from a TV (after its address changes or it's
+  // removed).
+  function forget(id) {
+    drivers.get(id)?.close();
+    drivers.delete(id);
+    appsCache.delete(id);
+    statusCache.delete(id);
+    for (const key of iconCache.keys()) {
+      if (key.startsWith(`${id}/`)) iconCache.delete(key);
+    }
+  }
   const changed = () => io.emit("tvs:changed");
   const findTv = (id) => data.tvs.find((tv) => tv.id === id);
 
@@ -157,7 +169,9 @@ function createTvHub({ io, getCec, cecMode }) {
     if (cached && Date.now() - cached.at < STATUS_TTL_MS) return cached.promise;
     const promise = target(id).info();
     statusCache.set(id, { at: Date.now(), promise });
-    promise.catch(() => statusCache.delete(id));
+    promise.catch(() => {
+      if (statusCache.get(id)?.promise === promise) statusCache.delete(id);
+    });
     return promise;
   }
 
@@ -170,14 +184,15 @@ function createTvHub({ io, getCec, cecMode }) {
     return list;
   }
 
-  function cleanButtons(input) {
+  // canLaunch is false for HDMI-CEC, which can't open apps.
+  function cleanButtons(input, canLaunch) {
     if (!Array.isArray(input)) throw fail("BAD_REQUEST", "buttons must be a list");
     return input.slice(0, MAX_BUTTONS).map((button) => {
       const steps = (Array.isArray(button?.steps) ? button.steps : [])
         .slice(0, MAX_STEPS)
         .map((step) => {
           if (step?.type === "key" && KEY_IDS.has(step.key)) return { type: "key", key: step.key };
-          if (step?.type === "app" && typeof step.appId === "string" && step.appId.length <= 200) {
+          if (step?.type === "app" && canLaunch && typeof step.appId === "string" && step.appId.length <= 200) {
             return { type: "app", appId: step.appId, name: cleanText(step.name, 60) };
           }
           if (step?.type === "wait") {
@@ -187,7 +202,14 @@ function createTvHub({ io, getCec, cecMode }) {
           return null;
         })
         .filter(Boolean);
-      if (steps.length === 0) throw fail("BAD_REQUEST", "Every button needs at least one step.");
+      if (steps.length === 0) {
+        throw fail(
+          "BAD_REQUEST",
+          canLaunch
+            ? "Every button needs at least one step."
+            : "Every button needs at least one step (this TV can't open apps)."
+        );
+      }
       return {
         id: typeof button.id === "string" && /^[\w-]{1,40}$/.test(button.id)
           ? button.id
@@ -210,7 +232,10 @@ function createTvHub({ io, getCec, cecMode }) {
       const driver = target(id);
       for (const step of button.steps) {
         if (step.type === "key") await driver.key(step.key);
-        else if (step.type === "app") await driver.launch(step.appId);
+        else if (step.type === "app") {
+          if (!driver.launch) throw fail("UNSUPPORTED", "This TV can't open apps.");
+          await driver.launch(step.appId);
+        }
         else if (step.type === "wait") await new Promise((resolve) => setTimeout(resolve, step.ms));
       }
     } finally {
@@ -274,15 +299,19 @@ function createTvHub({ io, getCec, cecMode }) {
     handle(async (req) => {
       const tv = findTv(req.params.id);
       if (!tv) throw fail("NOT_FOUND", "No such TV.");
+      const rawMac = req.body?.mac;
+      const mac = normalizeMac(rawMac);
+      if (rawMac && !mac) {
+        throw fail("BAD_REQUEST", "That isn't a valid MAC address (like 00:11:22:aa:bb:cc).");
+      }
       const name = cleanText(req.body?.name);
       if (name) tv.name = name;
-      if (req.body?.mac !== undefined) tv.mac = normalizeMac(req.body.mac);
+      if (rawMac !== undefined) tv.mac = mac;
       const host = cleanText(req.body?.host, 260);
       if (host && host !== tv.host) {
         if (!HOST_PATTERN.test(host)) throw fail("BAD_REQUEST", "That isn't a valid address.");
         tv.host = host;
-        drivers.get(tv.id)?.close();
-        drivers.delete(tv.id);
+        forget(tv.id);
       }
       await persist();
       changed();
@@ -296,10 +325,8 @@ function createTvHub({ io, getCec, cecMode }) {
       const index = data.tvs.findIndex((tv) => tv.id === req.params.id);
       if (index < 0) throw fail("NOT_FOUND", "No such TV.");
       const [tv] = data.tvs.splice(index, 1);
-      drivers.get(tv.id)?.close();
-      drivers.delete(tv.id);
+      forget(tv.id);
       delete data.buttons[tv.id];
-      appsCache.delete(tv.id);
       await persist();
       changed();
     })
@@ -370,8 +397,8 @@ function createTvHub({ io, getCec, cecMode }) {
   router.put(
     "/:id/buttons",
     handle(async (req) => {
-      target(req.params.id);
-      data.buttons[req.params.id] = cleanButtons(req.body?.buttons);
+      const driver = target(req.params.id);
+      data.buttons[req.params.id] = cleanButtons(req.body?.buttons, Boolean(driver.launch));
       await persist();
       io.emit("tvs:buttons", { id: req.params.id });
       return { buttons: data.buttons[req.params.id] };

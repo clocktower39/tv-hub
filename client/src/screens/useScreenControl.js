@@ -18,9 +18,8 @@ import {
 
 const REMOTE_BADGE_MS = 4000;
 const STATE_INTERVAL_MS = 1000;
-// Wrong codes in a row before pairing pauses, and for how long.
-const MAX_FAILED_PAIRS = 5;
-const PAIR_LOCK_MS = 60_000;
+// Wrong-code limits are per phone, on the server (a lockout here would lock
+// every phone out at once).
 
 export function useScreenControl(state, onCommand) {
   const socket = useAppSocket();
@@ -31,7 +30,6 @@ export function useScreenControl(state, onCommand) {
   const lastSentRef = useRef({ payload: "", at: 0 });
   const sendTimerRef = useRef(null);
   const badgeTimerRef = useRef(null);
-  const pairingRef = useRef({ failures: 0, lockedUntil: 0 });
 
   const updateIdentity = (next) => {
     identityRef.current = next;
@@ -52,21 +50,10 @@ export function useScreenControl(state, onCommand) {
     socket?.emit("screen:reply", { targetId, ...body });
 
   const handlePair = useEffectEvent(({ code, fromId } = {}) => {
-    const pairing = pairingRef.current;
-    if (Date.now() < pairing.lockedUntil) {
-      reply(fromId, { type: "pair", ok: false, reason: "locked" });
-      return;
-    }
     if (code !== identityRef.current.code) {
-      pairing.failures += 1;
-      if (pairing.failures >= MAX_FAILED_PAIRS) {
-        pairing.failures = 0;
-        pairing.lockedUntil = Date.now() + PAIR_LOCK_MS;
-      }
       reply(fromId, { type: "pair", ok: false, reason: "wrong-code" });
       return;
     }
-    pairing.failures = 0;
     const token = randomString(24);
     updateIdentity(addToken(identityRef.current, token));
     reply(fromId, { type: "pair", ok: true, token });

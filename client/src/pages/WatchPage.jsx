@@ -325,8 +325,8 @@ function WatchPage() {
   }, [socketURL, channel, isPiCam]);
 
   // Whether this TV Hub has a Pi camera (for the source menu), and its error
-  // message when it won't start. Checked often while it's the source but
-  // not showing a picture.
+  // message when it won't start. Checked once otherwise; while it's the
+  // source, every 30 s, and often while it isn't showing a picture.
   const picamWaiting = isPiCam && status !== "watching" && status !== "idle";
   useEffect(() => {
     let cancelled = false;
@@ -335,15 +335,14 @@ function WatchPage() {
         if (!cancelled) setPicam(next);
       });
     check();
-    const id = setInterval(
-      check,
-      picamWaiting ? PICAM_STATUS_FAST_MS : PICAM_STATUS_SLOW_MS
-    );
+    const id = isPiCam
+      ? setInterval(check, picamWaiting ? PICAM_STATUS_FAST_MS : PICAM_STATUS_SLOW_MS)
+      : null;
     return () => {
       cancelled = true;
       clearInterval(id);
     };
-  }, [apiBase, picamWaiting]);
+  }, [apiBase, isPiCam, picamWaiting]);
 
   // Controls fade out after a few idle seconds and come back on any activity.
   const revealControls = useCallback(() => {

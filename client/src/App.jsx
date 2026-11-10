@@ -31,7 +31,7 @@ function App() {
       </Routes>
       {broadcastOpened && (
         <div style={{ display: onBroadcast ? "contents" : "none" }}>
-          <BroadcastPage />
+          <BroadcastPage visible={onBroadcast} />
         </div>
       )}
       <BroadcastMini />

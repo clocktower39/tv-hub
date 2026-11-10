@@ -36,4 +36,4 @@ function save(data) {
   return writing;
 }
 
-module.exports = { load, save, FILE };
+module.exports = { load, save, FILE, DATA_DIR };
