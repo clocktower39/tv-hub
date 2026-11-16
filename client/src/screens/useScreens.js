@@ -40,6 +40,7 @@ function writeTokens(tokens) {
 export function useScreens() {
   const socket = useAppSocket();
   const [screens, setScreens] = useState(null); // null until the first list
+  const [snapshot, setSnapshot] = useState(null);
   const connected = useAppSocketConnected();
   const [linkedId, setLinkedId] = useState(readLinked);
   // screenId -> token from pairing with that TV.
@@ -74,6 +75,15 @@ export function useScreens() {
           const next = { ...current };
           delete next[reply.screenId];
           return next;
+        });
+      } else if (reply.type === "snapshot") {
+        // A still of the TV's picture, asked for by the draw pad.
+        setSnapshot({
+          screenId: reply.screenId,
+          image: typeof reply.image === "string" ? reply.image : null,
+          width: Number(reply.width) || 16,
+          height: Number(reply.height) || 9,
+          error: typeof reply.error === "string" ? reply.error : null,
         });
       } else if (reply.type === "pair") {
         const pending = pendingPairRef.current;
@@ -149,5 +159,17 @@ export function useScreens() {
 
   const linked = screens?.find((screen) => screen.id === linkedId) ?? null;
   const isPaired = useCallback((id) => Boolean(tokens[id]), [tokens]);
-  return { screens, connected, linkedId, linked, link, pair, isPaired, send };
+  const clearSnapshot = useCallback(() => setSnapshot(null), []);
+  return {
+    screens,
+    connected,
+    linkedId,
+    linked,
+    link,
+    pair,
+    isPaired,
+    send,
+    snapshot,
+    clearSnapshot,
+  };
 }

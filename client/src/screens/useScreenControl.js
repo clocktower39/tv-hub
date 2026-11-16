@@ -10,7 +10,7 @@ import {
 
 // TV side of remote control. Registers this Watch page as a screen, reports
 // `state` to the server (at most once a second), answers pairing attempts and
-// hands commands from paired phones to `onCommand(type, value)`.
+// hands commands from paired phones to `onCommand(type, value, respond)`.
 //
 // Returns { name, code, remoteActive, resetPairing }. remoteActive is true
 // for a few seconds after a phone sent a command, so the TV can show that a
@@ -71,7 +71,8 @@ export function useScreenControl(state, onCommand) {
       const name = String(value ?? "").trim().slice(0, 40);
       if (name) updateIdentity({ ...identityRef.current, name });
     } else {
-      onCommand(type, value);
+      // The third argument answers the phone that sent the command.
+      onCommand(type, value, (body) => reply(fromId, body));
     }
     showRemoteBadge();
   });
@@ -139,6 +140,9 @@ export function useScreenControl(state, onCommand) {
     updateIdentity({ ...identityRef.current, code: newPairingCode(), tokens: [] });
 
   return {
+    id: identity.id,
+    // Whether any phone has paired with this TV (since its last new code).
+    paired: identity.tokens.length > 0,
     name: identity.name,
     code: identity.code,
     remoteActive,

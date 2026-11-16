@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   Button,
   Dialog,
@@ -7,6 +8,7 @@ import {
   DialogTitle,
   IconButton,
   Slider,
+  Snackbar,
   TextField,
   ToggleButton,
   ToggleButtonGroup,
@@ -23,6 +25,9 @@ import {
   Replay10Rounded,
   TvRounded,
   VideocamRounded,
+  DrawRounded,
+  SkipNextRounded,
+  SkipPreviousRounded,
 } from "@mui/icons-material";
 import PageHeader from "../Components/PageHeader";
 import { useScreens } from "../screens/useScreens";
@@ -33,7 +38,11 @@ import {
   BUFFER_OPTIONS,
   DELAY_OPTIONS,
   MAX_DELAY_SECONDS,
+  SPEEDS,
+  speedLabel,
 } from "../replay/limits";
+import OverlayControls from "../screens/OverlayControls";
+import DrawPad from "../screens/DrawPad";
 import CameraManager from "../cameras/CameraManager";
 import { useCameras } from "../cameras/useCameras";
 import { netCameraId, netSource } from "../cameras/api";
@@ -448,7 +457,44 @@ function ScreenControls({ screen, send, liveChannels, cameras }) {
               ● Live
             </Button>
           </div>
+          <div className="sc-replay__speed">
+            <IconButton
+              aria-label="Back one frame"
+              onClick={() => send("stepFrame", -1)}
+            >
+              <SkipPreviousRounded />
+            </IconButton>
+            <ToggleButtonGroup
+              exclusive
+              size="small"
+              value={state.speed ?? 1}
+              onChange={(_, next) => next && send("setSpeed", next)}
+              aria-label="Replay speed"
+            >
+              {SPEEDS.map((rate) => (
+                <ToggleButton key={rate} value={rate}>
+                  {rate === 1 ? "Full speed" : `Slow ${speedLabel(rate)}`}
+                </ToggleButton>
+              ))}
+            </ToggleButtonGroup>
+            <IconButton
+              aria-label="Forward one frame"
+              onClick={() => send("stepFrame", 1)}
+            >
+              <SkipNextRounded />
+            </IconButton>
+          </div>
         </section>
+      )}
+
+      {watching && !multi && state.source !== "camera" && (
+        <Button
+          variant="outlined"
+          startIcon={<DrawRounded />}
+          onClick={() => send("drawOpen")}
+        >
+          {state.drawing ? "Keep drawing on the picture" : "Draw on the picture"}
+        </Button>
       )}
 
       {canReplay && (
@@ -471,13 +517,24 @@ function ScreenControls({ screen, send, liveChannels, cameras }) {
           </ToggleButtonGroup>
         </section>
       )}
+      <OverlayControls overlay={state.overlay} send={send} />
     </>
   );
 }
 
 function ScreensPage() {
-  const { screens, connected, linkedId, linked, link, pair, isPaired, send } =
-    useScreens();
+  const {
+    screens,
+    connected,
+    linkedId,
+    linked,
+    link,
+    pair,
+    isPaired,
+    send,
+    snapshot,
+    clearSnapshot,
+  } = useScreens();
   const channels = useChannels();
   const cameraList = useCameras();
   const cameras = cameraList.cameras ?? [];
@@ -490,6 +547,54 @@ function ScreensPage() {
     channels.filter((entry) => entry.live).map((entry) => entry.id)
   );
 
+  // Arrived by scanning a TV's QR code (/screens?pair=<id>&code=<code>):
+  // pair with that TV straight away, then drop the code from the address.
+  const [params, setParams] = useSearchParams();
+  const scanId = params.get("pair");
+  const scanCode = params.get("code");
+  const scanTarget = scanId ? screens?.find((screen) => screen.id === scanId) : null;
+  const [scanError, setScanError] = useState("");
+  useEffect(() => {
+    if (!scanId || !connected || screens === null) return undefined;
+    let cancelled = false;
+    const finish = (message) => {
+      if (cancelled) return;
+      setScanError(message);
+      setParams({}, { replace: true });
+    };
+    if (!scanTarget) {
+      // The list arrives a moment after connecting; give the TV a chance.
+      const timer = setTimeout(
+        () => finish("That TV isn't on right now. Pick one below."),
+        4000
+      );
+      return () => {
+        cancelled = true;
+        clearTimeout(timer);
+      };
+    }
+    const attempt = isPaired(scanId)
+      ? Promise.resolve({ ok: true })
+      : pair(scanId, scanCode || "");
+    attempt.then((result) => {
+      if (cancelled) return;
+      if (result.ok) {
+        link(scanId);
+        setPicking(false);
+        finish("");
+      } else {
+        finish(
+          result.reason === "wrong-code"
+            ? "That QR code is out of date. Scan the TV again, or enter its code."
+            : PAIR_ERRORS[result.reason] ?? PAIR_ERRORS["no-answer"]
+        );
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [scanId, scanCode, scanTarget, connected, screens, isPaired, link, pair, setParams]);
+
   const showPicker = picking || !linked;
 
   return (
@@ -497,6 +602,8 @@ function ScreensPage() {
       <PageHeader title="Screens" />
       <main className="sc-body">
         {!connected && <p className="sc-empty">Connecting to TV Hub…</p>}
+        {connected && scanId && <p className="sc-empty">Pairing with the TV…</p>}
+        {scanError && <p className="sc-empty">{scanError}</p>}
 
         {connected && linked && !picking && (
           <div className="sc-linked">
@@ -592,6 +699,16 @@ function ScreensPage() {
           </section>
         )}
       </main>
+
+      {snapshot && snapshot.screenId === linkedId && snapshot.image && (
+        <DrawPad snapshot={snapshot} send={send} onClose={clearSnapshot} />
+      )}
+      <Snackbar
+        open={Boolean(snapshot?.error)}
+        message={snapshot?.error}
+        autoHideDuration={4000}
+        onClose={clearSnapshot}
+      />
 
       {managingCameras && (
         <CameraManager

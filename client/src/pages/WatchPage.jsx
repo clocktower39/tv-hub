@@ -25,6 +25,9 @@ import {
   SaveAltRounded,
   SettingsRemoteRounded,
   SettingsRounded,
+  SkipNextRounded,
+  SkipPreviousRounded,
+  SlowMotionVideoRounded,
   StopCircleOutlined,
   TimerRounded,
 } from "@mui/icons-material";
@@ -50,6 +53,12 @@ import { startNetCameraStream } from "../cameras/netCameraStream";
 import { useCameras } from "../cameras/useCameras";
 import { netCameraId, netSource } from "../cameras/api";
 import MultiView from "../watch/MultiView";
+import PairQr from "../watch/PairQr";
+import Overlay from "../watch/Overlay";
+import Telestrator from "../watch/Telestrator";
+import { applyDrawCommand } from "../watch/drawState";
+import { useOverlay } from "../watch/useOverlay";
+import "../watch/watchExtras.css";
 import {
   MAX_TILES,
   channelSource,
@@ -62,6 +71,8 @@ import {
   BUFFER_OPTIONS,
   DELAY_OPTIONS,
   MAX_DELAY_SECONDS,
+  SPEEDS,
+  speedLabel,
 } from "../replay/limits";
 
 const CONTROLS_HIDE_MS = 3000;
@@ -417,7 +428,8 @@ function WatchPage() {
     }
   }, []);
 
-  const { togglePlay, seekBy, goLive, setRecordingPaused } = replay;
+  const { togglePlay, seekBy, goLive, setRecordingPaused, stepFrame, setSpeed, speed } =
+    replay;
   const isCamera = sourceSetting === "camera" && Boolean(cameraURL);
   // Replay covers the phone's broadcast and the Pi camera (not the IP
   // camera), and is set aside while the phone's Review screen is showing (the
@@ -526,6 +538,12 @@ function WatchPage() {
         seekBy(10);
       } else if (key === "l") {
         goLive();
+      } else if (key === ",") {
+        stepFrame(-1);
+      } else if (key === ".") {
+        stepFrame(1);
+      } else if (key === "s") {
+        setSpeed(SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length]);
       }
     };
     document.addEventListener("fullscreenchange", onFullscreenChange);
@@ -534,7 +552,17 @@ function WatchPage() {
       document.removeEventListener("fullscreenchange", onFullscreenChange);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [revealControls, toggleFullscreen, hasReplay, togglePlay, seekBy, goLive]);
+  }, [
+    revealControls,
+    toggleFullscreen,
+    hasReplay,
+    togglePlay,
+    seekBy,
+    goLive,
+    stepFrame,
+    setSpeed,
+    speed,
+  ]);
 
   const openMenu = (type) => (event) =>
     setMenu({ type, anchor: event.currentTarget });
@@ -569,8 +597,48 @@ function WatchPage() {
     isReplay && delayActive && tick && buffered < delaySetting;
   const paused = isReplay && tick?.paused && !delayBuilding && !tick?.stalled;
 
+  // Lines drawn from a phone over a paused picture: { strokes, width,
+  // height } with the picture's size, so they scale with it. Once the
+  // picture moves again they no longer point at anything, so they go.
+  const [drawing, setDrawing] = useState({ strokes: [], width: 0, height: 0 });
+  if (drawing.strokes.length > 0 && hasReplay && !paused) {
+    setDrawing({ ...drawing, strokes: [] });
+  }
+
+  const cycleSpeed = () =>
+    replay.setSpeed(SPEEDS[(SPEEDS.indexOf(replay.speed) + 1) % SPEEDS.length]);
+
+  // A small still of what's on screen, for the phone's draw pad.
+  const takeSnapshot = () => {
+    const video = [replayVideoRef.current, liveVideoRef.current].find(
+      (element) =>
+        element &&
+        element.videoWidth > 0 &&
+        !element.classList.contains("watch-video--hidden")
+    );
+    if (!video) return null;
+    const scale = Math.min(1, 640 / video.videoWidth);
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(video.videoWidth * scale);
+    canvas.height = Math.round(video.videoHeight * scale);
+    try {
+      canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+      return {
+        image: canvas.toDataURL("image/jpeg", 0.6),
+        width: video.videoWidth,
+        height: video.videoHeight,
+      };
+    } catch {
+      return null;
+    }
+  };
+
   // --- Remote control from a phone (Screens page) ------------------------
+  const overlay = useOverlay();
   const screenState = {
+    overlay: overlay.summary,
+    speed: replay.speed,
+    drawing: drawing.strokes.length > 0,
     channel,
     status: multiActive ? "watching" : status,
     tiles,
@@ -593,7 +661,7 @@ function WatchPage() {
     bufferMinutes,
   };
 
-  const runCommand = (type, value) => {
+  const runCommand = (type, value, respond) => {
     revealControls();
     switch (type) {
       case "setChannel":
@@ -613,6 +681,46 @@ function WatchPage() {
           if (multiActive) setTiles([]);
           chooseSource(value);
         }
+        break;
+      case "setSpeed":
+        if (hasReplay) replay.setSpeed(Number(value));
+        break;
+      case "stepFrame":
+        if (hasReplay) replay.stepFrame(Number(value) < 0 ? -1 : 1);
+        break;
+      case "drawOpen": {
+        if (multiActive || isCamera) {
+          respond({ type: "snapshot", error: "Drawing needs one picture on the TV." });
+          break;
+        }
+        // Freeze first, so the picture under the drawing holds still; the
+        // still is taken a moment later, once the frozen frame is showing.
+        if (hasReplay && !paused) togglePlay();
+        const answer = (lastTry) => {
+          const still = takeSnapshot();
+          if (!still && !lastTry) {
+            // A slow TV may still be bringing up the frozen frame.
+            setTimeout(() => answer(true), 900);
+            return;
+          }
+          if (!still) {
+            respond({ type: "snapshot", error: "The TV has no picture to draw on yet." });
+            return;
+          }
+          setDrawing({ strokes: [], width: still.width, height: still.height });
+          respond({ type: "snapshot", ...still });
+        };
+        setTimeout(() => answer(false), 450);
+        break;
+      }
+      case "draw":
+        setDrawing((current) => ({
+          ...current,
+          strokes: applyDrawCommand(current.strokes, value),
+        }));
+        break;
+      case "overlay":
+        overlay.command(value);
         break;
       case "setTiles":
         // Only what this TV can actually show.
@@ -763,6 +871,12 @@ function WatchPage() {
       )}
 
       {message && <div className="watch-message">{message}</div>}
+      <Telestrator
+        strokes={drawing.strokes}
+        width={drawing.width}
+        height={drawing.height}
+      />
+      <Overlay overlay={overlay.overlay} now={overlay.now} raised={showControls} />
 
       <div className="watch-overlay watch-overlay--top">
         <Tooltip title="Back to remote">
@@ -781,6 +895,12 @@ function WatchPage() {
         {screen.name}
         <span className="watch-screen-code">Code {screen.code}</span>
       </div>
+      {/* Shown while there's no picture yet, and until a first phone pairs. */}
+      <PairQr
+        screenId={screen.id}
+        code={screen.code}
+        hidden={!(showControls && (!sourceReady || !screen.paired)) || Boolean(menu)}
+      />
       <div
         className={`watch-pill${
           sourceReady && !showReplay && !showingReview ? " watch-pill--live" : ""
@@ -843,6 +963,32 @@ function WatchPage() {
                     <Forward10Rounded />
                   </IconButton>
                 </span>
+              </Tooltip>
+              {paused && (
+                <>
+                  <Tooltip title="Back one frame (,)">
+                    <IconButton onClick={() => replay.stepFrame(-1)} aria-label="Back one frame">
+                      <SkipPreviousRounded />
+                    </IconButton>
+                  </Tooltip>
+                  <Tooltip title="Forward one frame (.)">
+                    <IconButton onClick={() => replay.stepFrame(1)} aria-label="Forward one frame">
+                      <SkipNextRounded />
+                    </IconButton>
+                  </Tooltip>
+                </>
+              )}
+              <Tooltip title="Slow motion (S)">
+                <Button
+                  className={`watch-text-button${
+                    replay.speed !== 1 ? " watch-text-button--on" : ""
+                  }`}
+                  startIcon={<SlowMotionVideoRounded />}
+                  onClick={cycleSpeed}
+                  aria-label={`Replay speed ${speedLabel(replay.speed)}. Change`}
+                >
+                  {speedLabel(replay.speed)}
+                </Button>
               </Tooltip>
               <Button
                 className={`watch-live-button${

@@ -133,6 +133,26 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGUSR2"]) {
   });
 }
 
+// This computer's addresses on the network, for the pairing QR code a TV
+// shows: a TV running on the Pi itself loads the app from "localhost",
+// which is no use to a phone. Wi-Fi first (the hotspot's side).
+app.get("/api/address", (req, res) => {
+  const addresses = Object.entries(require("os").networkInterfaces())
+    .flatMap(([name, list]) =>
+      (list || [])
+        // Not Docker's or a VPN's made-up networks: phones aren't on those.
+        .filter(
+          (entry) =>
+            entry.family === "IPv4" &&
+            !entry.internal &&
+            !/^(br-|docker|veth|virbr|tun|tap|wg|tailscale|zt)/.test(name)
+        )
+        .map((entry) => ({ name, address: entry.address }))
+    )
+    .sort((a, b) => Number(b.name.startsWith("wl")) - Number(a.name.startsWith("wl")));
+  res.json({ addresses });
+});
+
 // Lets the UI show whether key presses will reach the TV.
 app.get("/api/status", (req, res) => res.json({ cec: cecMode() }));
 

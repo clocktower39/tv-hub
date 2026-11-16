@@ -7,3 +7,7 @@ export const DELAY_OPTIONS = [0, 5, 10, 15, 30, 60, 120];
 export const MAX_DELAY_SECONDS = 300;
 // How many minutes the TV keeps for replay.
 export const BUFFER_OPTIONS = [3, 5, 10];
+
+// Replay speeds: full speed, half and quarter (slow motion).
+export const SPEEDS = [1, 0.5, 0.25];
+export const speedLabel = (rate) => (rate === 1 ? "1×" : rate === 0.5 ? "½×" : "¼×");

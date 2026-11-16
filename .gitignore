@@ -5,3 +5,6 @@ dist/
 .DS_Store
 .playwright-mcp/
 server/data/
+
+# Claude Code worktrees
+.claude/

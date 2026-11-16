@@ -1,0 +1,142 @@
+/* Extras on the Watch page: pairing QR code, scoreboard and timer overlay,
+   compare view and drawing. */
+
+.watch-pair-qr {
+  position: absolute;
+  top: 64px;
+  right: max(16px, env(safe-area-inset-right));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--tvh-border);
+  border-radius: 14px;
+  background: rgba(28, 27, 26, 0.8);
+  font-size: clamp(0.7rem, 0.9vw, 0.95rem);
+  font-weight: 700;
+  pointer-events: none;
+  transition: opacity 0.3s ease;
+}
+
+.watch-pair-qr--hidden {
+  opacity: 0;
+}
+
+.watch-pair-qr .qr-code {
+  display: block;
+  border-radius: 6px;
+}
+
+/* Too small a screen (a phone showing Watch) has no room for it. */
+@media (max-width: 699px), (max-height: 419px) {
+  .watch-pair-qr {
+    display: none;
+  }
+}
+
+/* --- Timer and scoreboard ------------------------------------------------ */
+
+.watch-timer {
+  position: absolute;
+  top: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 22px;
+  border: 1px solid var(--tvh-border);
+  border-radius: 16px;
+  background: rgba(20, 19, 18, 0.78);
+  color: #fff;
+  font-size: clamp(1.8rem, 5.2vw, 5rem);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  line-height: 1.15;
+  pointer-events: none;
+}
+
+.watch-timer--paused {
+  color: var(--tvh-text-muted);
+}
+
+.watch-timer--urgent {
+  color: var(--tvh-live);
+}
+
+.watch-timer--done {
+  background: var(--tvh-live);
+  border-color: transparent;
+  color: #fff;
+  animation: watch-timer-flash 0.8s steps(2, jump-none) 6;
+}
+
+@keyframes watch-timer-flash {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.watch-score {
+  position: absolute;
+  bottom: 22px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: clamp(8px, 1.4vw, 22px);
+  max-width: calc(100% - 32px);
+  padding: 4px clamp(12px, 2vw, 28px);
+  border: 1px solid var(--tvh-border);
+  border-radius: 16px;
+  background: rgba(20, 19, 18, 0.78);
+  color: #fff;
+  font-weight: 800;
+  pointer-events: none;
+  transition: bottom 0.3s ease;
+}
+
+/* Clear of the control bar while it shows. */
+.watch-score--raised {
+  bottom: 132px;
+}
+
+.watch-score__name {
+  overflow: hidden;
+  max-width: 28vw;
+  font-size: clamp(0.9rem, 2vw, 2rem);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.watch-score__points {
+  min-width: 1.4em;
+  font-size: clamp(1.6rem, 4.4vw, 4.2rem);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+  text-align: center;
+}
+
+.watch-score__dash {
+  color: var(--tvh-text-muted);
+  font-size: clamp(1.2rem, 3vw, 3rem);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .watch-timer--done {
+    animation: none;
+  }
+}
+
+/* --- Drawing from a phone ------------------------------------------------ */
+
+.watch-draw {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.watch-text-button--on.MuiButton-root {
+  color: var(--tvh-accent);
+}

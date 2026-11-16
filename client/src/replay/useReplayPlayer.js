@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ReplayRecorder, pickReplayMimeType } from "./ReplayRecorder";
 
+import { SPEEDS } from "./limits";
+
 const TICK_MS = 250;
+// How far slow motion steps back when started from live or a delay.
+const SLOW_REWIND_SECONDS = 8;
+const FRAME_SECONDS = 1 / 30;
 // Closer than this to the live edge counts as caught up.
 const LIVE_EDGE_SECONDS = 1;
 // A delayed picture is left to play like any replay; it is only corrected
@@ -75,6 +80,8 @@ export function useReplayPlayer(videoRef, { connected }) {
   // Recording is paused while the phone shows its Review screen on the TV.
   const recordingPausedRef = useRef(false);
   const settingsRef = useRef({ delaySetting, bufferMinutes });
+
+  const [speed, setSpeedState] = useState(1);
 
   const supported = pickReplayMimeType() !== null;
 
@@ -199,10 +206,19 @@ export function useReplayPlayer(videoRef, { connected }) {
     return () => clearInterval(id);
   }, [recorder, mode, delayActive, delaySetting, connected, videoRef]);
 
+  // Slow motion: only while reviewing (a delay has to run at full speed to
+  // stay a fixed time behind, and live is live).
+  const slow = mode === "replay" && !delayActive ? speed : 1;
+  useEffect(() => {
+    const video = videoRef.current;
+    if (video && video.playbackRate !== slow) video.playbackRate = slow;
+  }, [slow, recorder, videoRef]);
+
   const goLive = useCallback(() => {
     videoRef.current?.pause();
     setMode("live");
     setDelayActive(false);
+    setSpeedState(1);
   }, [videoRef]);
 
   const enterReplay = useCallback(
@@ -259,8 +275,40 @@ export function useReplayPlayer(videoRef, { connected }) {
     }
   }, [enterReplay, mode, videoRef]);
 
+  // Plays the replay at `rate` (1, 0.5 or 0.25). From live or a delay it
+  // first steps back a few seconds, so there is something to watch slowly.
+  const setSpeed = useCallback(
+    (rate) => {
+      if (!SPEEDS.includes(rate)) return;
+      const range = recorderRef.current?.range();
+      const video = videoRef.current;
+      if (!range || !video) return;
+      setSpeedState(rate);
+      if (rate !== 1 && (mode === "live" || delayActive)) {
+        const from = mode === "live" ? range.end : video.currentTime;
+        enterReplay(Math.max(range.start, from - SLOW_REWIND_SECONDS), true);
+      }
+    },
+    [delayActive, enterReplay, mode, videoRef]
+  );
+
+  // Pauses and moves one frame back or forward (a 30th of a second: the
+  // recording doesn't say how long its frames are).
+  const stepFrame = useCallback(
+    (direction) => {
+      const range = recorderRef.current?.range();
+      const video = videoRef.current;
+      if (!range || !video) return;
+      const from = mode === "live" ? range.end : video.currentTime;
+      const target = from + (direction < 0 ? -FRAME_SECONDS : FRAME_SECONDS);
+      enterReplay(Math.min(Math.max(target, range.start), range.end), false);
+    },
+    [enterReplay, mode, videoRef]
+  );
+
   const chooseDelay = useCallback(
     (seconds) => {
+      setSpeedState(1);
       setDelaySetting(seconds);
       settingsRef.current.delaySetting = seconds;
       writeSetting("watch.delaySeconds", seconds);
@@ -312,6 +360,9 @@ export function useReplayPlayer(videoRef, { connected }) {
     seekTo,
     seekBy,
     togglePlay,
+    speed: slow,
+    setSpeed,
+    stepFrame,
     chooseDelay,
     setBufferMinutes,
     setRecordingPaused,
