@@ -7,6 +7,7 @@ import {
   DialogContent,
   DialogTitle,
   IconButton,
+  Switch,
   TextField,
   useMediaQuery,
 } from "@mui/material";
@@ -22,6 +23,7 @@ import { camerasApi, ptzCheck, snapshotURL } from "./api";
 import PtzPad from "./PtzPad";
 import "../Components/remote/tvControls.css";
 import "./cameras.css";
+import "../clips/clips.css";
 
 const noAutofill = { autoCapitalize: "off", autoCorrect: "off", spellCheck: false };
 
@@ -61,6 +63,20 @@ function LoginFields({ value, onChange, keepHint }) {
   );
 }
 
+// What keeping a camera on the Pi is for and what it costs, in a sentence.
+// `recorder` is the camera's recorder status once it is known.
+function recordingHint(camera, recorder) {
+  const minutes = camera.recordMinutes || 10;
+  const what = `Keeps this camera's last ${minutes} minutes on the Pi, so a clip can be saved even when no TV was showing it.`;
+  // Measured once there is enough to go by; a usual camera until then.
+  const measured = recorder?.seconds >= 10 ? (recorder.bytes / recorder.seconds) * 60 : null;
+  const perMinute = Math.max(1, Math.round((measured ?? 30 * 1024 * 1024) / (1024 * 1024)));
+  const cost = measured
+    ? `about ${perMinute} MB of disk per minute for this camera (${perMinute * minutes} MB in all)`
+    : `about ${perMinute} MB of disk per minute for a usual camera (${perMinute * minutes} MB in all)`;
+  return `${what} It costs a second connection to the camera and ${cost}.`;
+}
+
 function SavedCamera({ camera, onChanged }) {
   const { apiBase } = useServer();
   const [mode, setMode] = useState(null); // null | "edit" | "remove"
@@ -79,6 +95,45 @@ function SavedCamera({ camera, onChanged }) {
       return setMovement(await ptzCheck(apiBase, camera.id));
     } catch (problem) {
       return setMovement({ error: problem.message });
+    }
+  };
+
+  const [recordBusy, setRecordBusy] = useState(false);
+  const [recorderStatus, setRecorderStatus] = useState(null);
+  const recorder = camera.recording ? recorderStatus : null;
+
+  // While the camera is kept on the Pi: how that is going (how much disk it
+  // really uses, or why it isn't working).
+  useEffect(() => {
+    if (!camera.recording) return undefined;
+    let stale = false;
+    const check = () =>
+      camerasApi(apiBase, `${path}/status`).then(
+        (status) => {
+          if (!stale) setRecorderStatus(status.recorder ?? null);
+        },
+        () => {}
+      );
+    const first = setTimeout(check, 0);
+    const again = setInterval(check, 10_000);
+    return () => {
+      stale = true;
+      clearTimeout(first);
+      clearInterval(again);
+    };
+  }, [apiBase, path, camera.recording]);
+
+  const setRecording = async (on) => {
+    setError("");
+    setRecordBusy(true);
+    try {
+      await camerasApi(apiBase, path, { method: "PATCH", body: { record: on } });
+      setRecorderStatus(null);
+      onChanged();
+    } catch (problem) {
+      setError(problem.message);
+    } finally {
+      setRecordBusy(false);
     }
   };
 
@@ -163,6 +218,23 @@ function SavedCamera({ camera, onChanged }) {
           Remove
         </Button>
       </div>
+      <div className="cam-record">
+        <div className="cam-record__text">
+          <div className="cam-record__title" id={`cam-record-${camera.id}`}>
+            Keep recording on the Pi
+          </div>
+          <p className="cam-record__hint">{recordingHint(camera, recorder)}</p>
+        </div>
+        <Switch
+          checked={camera.recording === true}
+          disabled={recordBusy}
+          onChange={(event) => setRecording(event.target.checked)}
+          slotProps={{ input: { "aria-labelledby": `cam-record-${camera.id}` } }}
+        />
+      </div>
+      {recorder?.error && (
+        <Alert severity="warning">Not recording right now: {recorder.error}</Alert>
+      )}
       {test && test !== "running" && <Alert severity={test.tone}>{test.text}</Alert>}
       {movement && movement !== "running" && (
         <div className="cam-movement">

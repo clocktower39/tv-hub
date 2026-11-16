@@ -8,6 +8,7 @@ import WatchPage from "./pages/WatchPage";
 import ScreensPage from "./pages/ScreensPage";
 import BroadcastMini from "./broadcast/BroadcastMini";
 import StatusPage from "./pages/StatusPage";
+import ClipsPage from "./clips/ClipsPage";
 import AdminPinDialog from "./admin/AdminPinDialog";
 import "./App.css";
 
@@ -31,6 +32,7 @@ function App() {
         <Route path="/watch" element={<WatchPage />} />
         <Route path="/screens" element={<ScreensPage />} />
         <Route path="/status" element={<StatusPage />} />
+        <Route path="/clips" element={<ClipsPage />} />
       </Routes>
       {broadcastOpened && (
         <div style={{ display: onBroadcast ? "contents" : "none" }}>

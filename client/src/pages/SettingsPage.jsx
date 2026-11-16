@@ -11,6 +11,7 @@ import { useServer } from "../context/ServerContext";
 import { useServerStatus } from "../hooks/useServerStatus";
 import AdminPinSection from "../admin/AdminPinSection";
 import SystemSection from "../status/SystemSection";
+import ClipsSection from "../clips/ClipsSection";
 import "./SettingsPage.css";
 
 const CEC_LABELS = {
@@ -230,6 +231,8 @@ function SettingsPage() {
         </section>
 
         <AdminPinSection onNotice={setNotice} />
+
+        <ClipsSection />
 
         <SystemSection />
 

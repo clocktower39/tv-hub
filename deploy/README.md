@@ -168,6 +168,99 @@ Tips:
 - The picture is about a second behind the camera. For a tighter mirror, lower
   the camera's "I-frame interval" (keyframe interval) to 1 second.
 
+## Clips and recording on the Pi
+
+**Settings → Saved clips** (`/clips`) lists the videos kept on the Pi. Any
+phone on the Wi-Fi can play one, download it, rename it, or share it: the
+**QR code** button shows a code another phone can scan to open that clip
+(the link looks like `https://<the Pi>/clips?clip=<id>` and only works on
+the same network). Saving and renaming are open to everyone; deleting asks
+for the admin PIN when one is set.
+
+### What is stored where
+
+Everything is under `server/data/` (or `TVHUB_DATA_DIR` when set):
+
+| Folder | What | How big |
+| --- | --- | --- |
+| `clips/` | One `.webm` or `.mp4` per clip, named by its id, plus `index.json` with the names. | Up to `CLIPS_MAX_GB` |
+| `recordings/<camera id>/` | The last few minutes of each camera with **Keep recording on the Pi** on, as 2-second `.ts` files. | See below |
+
+If `index.json` is lost, the videos are listed again at the next start as
+"Recovered clip".
+
+### Limits
+
+Set these in `server/.env` and restart TV Hub to change them.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `CLIPS_MAX_GB` | `8` | Size of the whole clip library. When a new clip doesn't fit, the oldest clips are deleted to make room (the phone that saved is told). |
+| `CLIPS_MAX_CLIP_MB` | `300` | Largest single clip. |
+| `CLIPS_MIN_FREE_MB` | `500` | No clip is saved while the disk has less free space than this. |
+| `CAMERA_RECORD_MINUTES` | `10` | How much of each recorded camera is kept (1 to 120). |
+| `CAMERA_RECORD_MIN_FREE_MB` | `300` | Camera recording pauses while the disk has less free space than this. |
+
+So the library never grows past `CLIPS_MAX_GB`, and nothing is written to
+an almost-full disk. Download the clips worth keeping: old ones go when
+room is needed.
+
+### Recording a camera
+
+**Screens → Cameras**, then **Keep recording on the Pi** on a camera (asks
+for the admin PIN when one is set). The Pi then keeps that camera's last
+`CAMERA_RECORD_MINUTES` minutes all the time, whether or not a TV shows it,
+and **Settings → Saved clips → Save from a camera** saves the last 15, 30
+or 60 seconds as a clip. The button takes a couple of seconds: the clip
+runs up to the moment it was pressed.
+
+What it costs:
+
+- **A second connection to the camera**, next to the one the TVs use. Most
+  cameras allow several; a few cheap ones allow only one or two.
+- **Disk:** the video is stored as the camera sends it, so it depends on the
+  camera's bitrate: megabits per second × 7.5 = MB per minute. A 4 Mbit/s
+  camera takes about 30 MB per minute, 300 MB for 10 minutes; an 8 Mbit/s
+  one twice that. The camera list shows the real number once recording
+  runs. Multiply by the number of recorded cameras and leave that much free.
+- **SD card wear:** recording writes all day. A good "high endurance" card
+  or an SSD lasts much longer than a cheap card.
+- Almost no processor time: nothing is re-encoded.
+
+Good to know:
+
+- H.264 and H.265 cameras are both recorded as they are. Clips from H.265
+  cameras play on iPhones and most recent phones, but not in every browser
+  (Firefox, some Android phones); they can always be downloaded. Other
+  formats (MJPEG) can't be recorded, and the camera list says so.
+- Set the camera's "I-frame interval" (keyframe interval) to 1 or 2
+  seconds. Clips are cut at keyframes, so with long intervals a clip can
+  start or stop several seconds off.
+- When a camera drops out, recording starts again by itself; **Settings →
+  System status** shows each camera's recording state.
+- Recordings of a camera are deleted when its switch is turned off, its
+  address or login changes, or it is removed. They survive a restart of TV
+  Hub.
+
+### Copying clips off the Pi
+
+One at a time: **Download** on the Clips page. All at once, from a computer
+on the same network:
+
+```sh
+# every clip, into ./clips (run on your computer)
+rsync -av --include='*.mp4' --include='*.webm' --exclude='*' \
+  pi@pi.local:tv-hub/server/data/clips/ ./clips/
+# or
+scp 'pi@pi.local:tv-hub/server/data/clips/*.mp4' .
+```
+
+(Use your own user name, host and the folder TV Hub is installed in.) The
+files are named by id; `index.json` in the same folder has each clip's name,
+source and time. To free space by hand, delete clips on the Clips page, or
+stop TV Hub, delete files from `clips/` and start it again (the list follows
+the folder).
+
 ## Admin PIN (optional)
 
 Out of the box anyone on the Wi-Fi can add or remove smart TVs and edit

@@ -106,6 +106,19 @@ function diskRow({ system }) {
   return { ...row, value, hint, tone: "ok" };
 }
 
+// The clip library (see server/clips). Filling up is normal: the oldest
+// clips make room for new ones.
+function clipsRow({ clips }) {
+  const row = { label: "Saved clips" };
+  if (!clips) return { ...row, value: "Unknown", tone: "muted" };
+  return {
+    ...row,
+    value: plural(clips.count, "clip"),
+    hint: `${formatBytes(clips.usedBytes)} of ${formatBytes(clips.maxBytes)}`,
+    tone: clips.count ? "ok" : "muted",
+  };
+}
+
 function cecRow({ cec }) {
   const row = { label: "TV on the Pi's HDMI" };
   if (cec.mode === "ready") return { ...row, value: "Connected", tone: "ok" };
@@ -171,14 +184,19 @@ function screenRow(screen) {
 function cameraRow(camera) {
   const row = { label: camera.name, hint: camera.host };
   if (camera.error) return { ...row, value: "Problem", hint: camera.error, tone: "bad" };
+  // Set while the camera is kept recording on the Pi.
+  const recorder = camera.recorder;
+  if (recorder?.error) return { ...row, value: "Not recording", hint: recorder.error, tone: "warn" };
+  const kept = recorder ? ` · last ${formatDuration(recorder.seconds)} kept on the Pi` : "";
   if (camera.running) {
     return {
       ...row,
       value: "Streaming",
-      hint: `${camera.host} · ${plural(camera.viewers, "screen")} watching`,
+      hint: `${camera.host} · ${plural(camera.viewers, "screen")} watching${kept}`,
       tone: "ok",
     };
   }
+  if (recorder) return { ...row, value: "Recording", hint: `${camera.host}${kept}`, tone: "ok" };
   return { ...row, value: "Idle", hint: `${camera.host} · starts when a TV shows it`, tone: "muted" };
 }
 
@@ -207,7 +225,9 @@ export function describeHealth(data) {
   return [
     {
       title: "Raspberry Pi",
-      rows: [serverRow, temperatureRow, powerRow, loadRow, memoryRow, diskRow].map((row) => row(data)),
+      rows: [serverRow, temperatureRow, powerRow, loadRow, memoryRow, diskRow, clipsRow].map((row) =>
+        row(data)
+      ),
     },
     { title: "Connected to the Pi", rows: [cecRow(data), piCameraRow(data)] },
     { title: "Channels", rows: data.channels.map(channelRow) },
