@@ -26,8 +26,10 @@ function NavBar() {
   // The watch page is a full-screen player for the TV.
   if (pathname.startsWith("/watch")) return null;
 
+  // System status is reached from Settings, so it keeps that tab lit.
+  const section = pathname.startsWith("/status") ? "/settings" : pathname;
   const current =
-    links.find((link) => link.to !== "/" && pathname.startsWith(link.to))
+    links.find((link) => link.to !== "/" && section.startsWith(link.to))
       ?.to ?? "/";
 
   return (

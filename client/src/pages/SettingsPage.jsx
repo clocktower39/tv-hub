@@ -9,6 +9,8 @@ import {
 import PageHeader from "../Components/PageHeader";
 import { useServer } from "../context/ServerContext";
 import { useServerStatus } from "../hooks/useServerStatus";
+import AdminPinSection from "../admin/AdminPinSection";
+import SystemSection from "../status/SystemSection";
 import "./SettingsPage.css";
 
 const CEC_LABELS = {
@@ -226,6 +228,10 @@ function SettingsPage() {
             />
           </div>
         </section>
+
+        <AdminPinSection onNotice={setNotice} />
+
+        <SystemSection />
 
         <section className="st-section" aria-labelledby="st-about">
           <h2 className="st-section__heading" id="st-about">

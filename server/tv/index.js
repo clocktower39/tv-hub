@@ -21,6 +21,10 @@
 //   POST   /api/tvs/:id/open            { url } opens a web page on the TV
 //   GET    /api/tvs/:id/schedules       timed buttons + the Pi's clock
 //   PUT    /api/tvs/:id/schedules       { schedules }
+//
+// Routes that change the setup (discover, add, PATCH, DELETE, pair, PUT
+// buttons, PUT schedules) go through requireAdmin (see ../admin.js); using the remote and
+// every GET stay open.
 const crypto = require("crypto");
 const express = require("express");
 const store = require("./store");
@@ -97,11 +101,14 @@ function cleanUrl(value) {
 const two = (number) => String(number).padStart(2, "0");
 const clockTime = (date) => `${two(date.getHours())}:${two(date.getMinutes())}`;
 
-function createTvHub({ io, getCec, cecMode }) {
+const openToAll = (req, res, next) => next();
+
+function createTvHub({ io, getCec, cecMode, requireAdmin = openToAll }) {
   const data = store.load();
   const drivers = new Map(); // tv id -> driver
   const appsCache = new Map(); // tv id -> { at, apps }
   const statusCache = new Map(); // tv id -> { at, promise }
+  const lastStatus = new Map(); // tv id -> { at, info }, the last answer
   const iconCache = new Map(); // `${id}/${app}` -> { type, data }
 
   const persist = () => store.save(data);
@@ -113,6 +120,7 @@ function createTvHub({ io, getCec, cecMode }) {
     drivers.delete(id);
     appsCache.delete(id);
     statusCache.delete(id);
+    lastStatus.delete(id);
     for (const key of iconCache.keys()) {
       if (key.startsWith(`${id}/`)) iconCache.delete(key);
     }
@@ -163,6 +171,9 @@ function createTvHub({ io, getCec, cecMode }) {
     return driverFor(tv);
   }
 
+  const isPaired = (tv) =>
+    tv.type === "roku" || Boolean(tv.auth?.token || tv.auth?.clientKey || tv.auth?.allowed);
+
   function describe(tv) {
     const Driver = DRIVERS[tv.type];
     const driver = driverFor(tv);
@@ -174,7 +185,7 @@ function createTvHub({ io, getCec, cecMode }) {
       host: tv.host,
       model: tv.model || null,
       mac: tv.mac || null,
-      paired: tv.type === "roku" || Boolean(tv.auth?.token || tv.auth?.clientKey || tv.auth?.allowed),
+      paired: isPaired(tv),
       keys: driver.keys,
       apps: true,
       // What else this kind of TV can do: take typed text (and which extra
@@ -209,10 +220,38 @@ function createTvHub({ io, getCec, cecMode }) {
     if (cached && Date.now() - cached.at < STATUS_TTL_MS) return cached.promise;
     const promise = target(id).info();
     statusCache.set(id, { at: Date.now(), promise });
-    promise.catch(() => {
-      if (statusCache.get(id)?.promise === promise) statusCache.delete(id);
-    });
+    promise.then(
+      (info) => {
+        if (statusCache.get(id)?.promise === promise) lastStatus.set(id, { at: Date.now(), info });
+      },
+      () => {
+        if (statusCache.get(id)?.promise === promise) statusCache.delete(id);
+      }
+    );
     return promise;
+  }
+
+  // Saved TVs with the last status a remote asked for, for /api/health.
+  // Only reads what's in memory: it never contacts (or wakes) a TV.
+  function overview() {
+    return data.tvs.map((tv) => {
+      const last = lastStatus.get(tv.id);
+      return {
+        name: tv.name,
+        type: tv.type,
+        typeLabel: DRIVERS[tv.type].label,
+        host: tv.host,
+        paired: isPaired(tv),
+        status: last
+          ? {
+              checkedAt: last.at,
+              online: Boolean(last.info?.online),
+              power: last.info?.power ?? null,
+              paired: last.info?.paired ?? null,
+            }
+          : null,
+      };
+    });
   }
 
   async function apps(id, refresh) {
@@ -445,6 +484,7 @@ function createTvHub({ io, getCec, cecMode }) {
 
   router.post(
     "/discover",
+    requireAdmin,
     handle(async () => {
       const found = await discover();
       const known = new Set(data.tvs.map((tv) => tv.host));
@@ -454,6 +494,7 @@ function createTvHub({ io, getCec, cecMode }) {
 
   router.post(
     "/",
+    requireAdmin,
     handle(async (req) => {
       const { type } = req.body || {};
       const host = cleanText(req.body?.host, 260);
@@ -480,6 +521,7 @@ function createTvHub({ io, getCec, cecMode }) {
 
   router.patch(
     "/:id",
+    requireAdmin,
     handle(async (req) => {
       const tv = findTv(req.params.id);
       if (!tv) throw fail("NOT_FOUND", "No such TV.");
@@ -505,6 +547,7 @@ function createTvHub({ io, getCec, cecMode }) {
 
   router.delete(
     "/:id",
+    requireAdmin,
     handle(async (req) => {
       const index = data.tvs.findIndex((tv) => tv.id === req.params.id);
       if (index < 0) throw fail("NOT_FOUND", "No such TV.");
@@ -522,6 +565,7 @@ function createTvHub({ io, getCec, cecMode }) {
 
   router.post(
     "/:id/pair",
+    requireAdmin,
     handle(async (req) => {
       if (req.params.id === "cec") return { ok: true };
       await target(req.params.id).pair();
@@ -582,6 +626,7 @@ function createTvHub({ io, getCec, cecMode }) {
 
   router.put(
     "/:id/buttons",
+    requireAdmin,
     handle(async (req) => {
       const driver = target(req.params.id);
       const { id } = req.params;
@@ -652,6 +697,7 @@ function createTvHub({ io, getCec, cecMode }) {
 
   router.put(
     "/:id/schedules",
+    requireAdmin,
     handle(async (req) => {
       const { id } = req.params;
       target(id);
@@ -668,7 +714,7 @@ function createTvHub({ io, getCec, cecMode }) {
     clearTimeout(firstCheck);
     drivers.forEach((driver) => driver.close());
   };
-  return { router, close };
+  return { router, close, overview };
 }
 
 module.exports = { createTvHub };

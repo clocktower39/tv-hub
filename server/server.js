@@ -61,15 +61,26 @@ async function handleKey(req, res) {
   }
 }
 
+// --- Admin PIN (see admin.js) ---------------------------------------------
+//
+// Optional. Without a PIN requireAdmin lets everything through; with one,
+// routes that change the setup need the token a phone gets for the PIN.
+const { createAdmin } = require("./admin");
+const { router: adminRouter, requireAdmin } = createAdmin();
+app.use("/api/admin", adminRouter);
+
 // --- Smart TVs (see tv/index.js) ------------------------------------------
+
+const cecMode = () => {
+  if (!useCec) return "disabled";
+  return cecDevice ? "ready" : "starting";
+};
 
 const tvHub = createTvHub({
   io,
   getCec: () => cecDevice,
-  cecMode: () => {
-    if (!useCec) return "disabled";
-    return cecDevice ? "ready" : "starting";
-  },
+  cecMode,
+  requireAdmin,
 });
 app.use("/api/tvs", tvHub.router);
 
@@ -123,12 +134,7 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGUSR2"]) {
 }
 
 // Lets the UI show whether key presses will reach the TV.
-app.get("/api/status", (req, res) => {
-  let cec = "starting";
-  if (!useCec) cec = "disabled";
-  else if (cecDevice) cec = "ready";
-  res.json({ cec });
-});
+app.get("/api/status", (req, res) => res.json({ cec: cecMode() }));
 
 app.post("/api/key", handleKey);
 // Older clients POST to the root.
@@ -442,6 +448,23 @@ io.on("connection", (socket) => {
     publishChannels();
   });
 });
+
+// --- System status (see health.js) ----------------------------------------
+//
+// Everything the System status page shows, read from what's already in
+// memory above.
+const { createHealth } = require("./health");
+app.get(
+  "/api/health",
+  createHealth({
+    dataDir: DATA_DIR,
+    cecMode,
+    piCamera: () => piCamera.status(),
+    channels: channelState,
+    screens: screenList,
+    tvs: tvHub.overview,
+  })
+);
 
 httpServer.listen(PORT, () => {
   console.log(`Server is listening on port ${PORT}`);

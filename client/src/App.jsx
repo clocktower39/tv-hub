@@ -7,6 +7,8 @@ import BroadcastPage from "./pages/BroadcastPage";
 import WatchPage from "./pages/WatchPage";
 import ScreensPage from "./pages/ScreensPage";
 import BroadcastMini from "./broadcast/BroadcastMini";
+import StatusPage from "./pages/StatusPage";
+import AdminPinDialog from "./admin/AdminPinDialog";
 import "./App.css";
 
 function App() {
@@ -28,6 +30,7 @@ function App() {
         <Route path="/broadcast" element={null} />
         <Route path="/watch" element={<WatchPage />} />
         <Route path="/screens" element={<ScreensPage />} />
+        <Route path="/status" element={<StatusPage />} />
       </Routes>
       {broadcastOpened && (
         <div style={{ display: onBroadcast ? "contents" : "none" }}>
@@ -35,6 +38,8 @@ function App() {
         </div>
       )}
       <BroadcastMini />
+      {/* Asks for the admin PIN when a change needs it (see admin/). */}
+      <AdminPinDialog />
     </div>
   );
 }

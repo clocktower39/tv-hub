@@ -138,6 +138,79 @@ Tips:
 - The picture is about a second behind the camera. For a tighter mirror, lower
   the camera's "I-frame interval" (keyframe interval) to 1 second.
 
+## Admin PIN (optional)
+
+Out of the box anyone on the Wi-Fi can add or remove smart TVs and edit
+the remote's buttons. To stop that, set a PIN under **Settings → Admin
+PIN** (4 to 8 digits). After that, adding, pairing, renaming and removing
+smart TVs, scanning for them and editing shortcut buttons ask for the PIN.
+Pressing keys, opening apps and running shortcuts stay open to everyone.
+
+- A phone that entered the PIN stays unlocked for 12 hours, or until the
+  server restarts, the PIN changes, or you tap **Lock** in Settings.
+- Five wrong PINs in a minute (20 in an hour) lock that phone out for a
+  while; other phones aren't affected.
+- Only a salted hash of the PIN is saved, in `server/data/admin.json`.
+- It keeps guests from changing the setup; it isn't strong security. The
+  certificate is self-signed and a short PIN can be guessed in time.
+
+**Forgot the PIN?** On the Pi, delete the file and restart TV Hub:
+
+```sh
+rm server/data/admin.json
+```
+
+(With `TVHUB_DATA_DIR` set, the file is in that folder instead.) TV Hub
+starts with no PIN, and saved TVs and buttons are untouched.
+
+## System status
+
+**Settings → System status** (`/status`) shows how the Pi is doing in plain
+words: temperature, power supply (under-voltage and throttling, from
+`vcgencmd`), processor, memory and storage, the HDMI-CEC link, the Pi
+camera, which channels are live and who's watching, the screens showing
+Watch, and the saved smart TVs. It refreshes every few seconds. The page
+only reports what the server already knows: a smart TV shows the state from
+the last time a remote checked it, so looking at this page never wakes a TV.
+
+The same data is at `GET /api/health` for scripts:
+
+```sh
+curl -sk https://localhost:5173/api/health
+```
+
+## Install as an app (home screen)
+
+TV Hub has an app icon and opens without browser bars when started from the
+home screen. What you get depends on the phone, because the Pi serves the
+page over HTTPS with a **self-signed certificate** (ports 5173 / 4173) and
+browsers only fully install apps from sites whose certificate they trust:
+
+| Device | What to do | What you get |
+| --- | --- | --- |
+| iPhone / iPad (Safari) | Share → **Add to Home Screen** | A home-screen app that opens full screen, without Safari's bars |
+| Android (Chrome) | ⋮ → **Add to Home screen** | A shortcut with the TV Hub icon that opens in a Chrome tab. Chrome doesn't offer **Install app** for a site with a certificate warning (and on the hotspot, with no internet, it couldn't build the app anyway) |
+| Desktop Chrome / Edge | Nothing to install | No install button, for the same certificate reason; bookmark the page |
+
+Notes:
+
+- Open the page in the browser first and accept the certificate warning,
+  then add it to the home screen.
+- If the iPhone app opens to a certificate warning or a blank page, open
+  the address in Safari again, accept the certificate and re-add it. Vite
+  makes a new certificate now and then, and the phone has to accept the
+  new one.
+- A real **Install** on Android needs a certificate the phone trusts (for
+  example your own certificate authority, made with `mkcert` and installed
+  on each phone, given to Vite instead of the self-signed one). That isn't
+  set up here.
+- There is deliberately no service worker, so nothing works offline:
+  browsers refuse to register one over an untrusted certificate, and every
+  page needs the Pi anyway. It also means a phone never shows an old
+  version of the app.
+- The icons are made from `client/public/icons/*.svg` by
+  `client/scripts/make-icons.sh` (needs `rsvg-convert`).
+
 ## Pi camera module
 
 Browsers can't open a Pi camera module directly: Raspberry Pi OS runs it

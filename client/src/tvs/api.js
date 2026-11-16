@@ -1,10 +1,15 @@
 // Calls to the server's /api/tvs routes. Each resolves to the JSON body or
 // throws an Error whose message is fit to show (the server writes them for
 // people), with .code from the server ("NOT_PAIRED", "OFFLINE", …).
+//
+// Requests go through adminFetch: when an admin PIN is set and the route
+// changes the setup, it asks for the PIN and tries again (see ../admin).
+import { adminFetch } from "../admin/adminStore";
+
 export async function tvApi(apiBase, path, { method = "GET", body } = {}) {
   let response;
   try {
-    response = await fetch(`${apiBase}/api/tvs${path}`, {
+    response = await adminFetch(`${apiBase}/api/tvs${path}`, {
       method,
       cache: "no-store",
       headers: body ? { "Content-Type": "application/json" } : undefined,

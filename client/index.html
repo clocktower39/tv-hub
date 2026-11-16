@@ -2,9 +2,27 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <!-- <link rel="icon" type="image/svg+xml" href="/vite.svg" /> -->
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- viewport-fit=cover lets the page reach the screen edges (beside the
+         notch in landscape, behind the home bar); the pages and the bottom
+         nav pad themselves with env(safe-area-inset-*). -->
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
     <meta name="theme-color" content="#1c1b1a" />
+    <!-- Home-screen app (see deploy/README.md, "Install as an app"). Icons
+         are made from the SVGs by client/scripts/make-icons.sh. -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="TV Hub" />
+    <!-- "black" keeps the page below the iPhone's status bar. With
+         "black-translucent" the page would slide under it, and full-screen
+         dialogs and the Watch overlay don't pad for that. -->
+    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
     <title>TV Hub</title>
   </head>
   <body>
