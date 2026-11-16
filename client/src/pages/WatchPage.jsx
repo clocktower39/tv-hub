@@ -56,6 +56,10 @@ import MultiView from "../watch/MultiView";
 import PairQr from "../watch/PairQr";
 import Overlay from "../watch/Overlay";
 import Telestrator from "../watch/Telestrator";
+import CompareClip from "../watch/CompareClip";
+import QrCode from "../lib/QrCode";
+import { ClipPicker, clipFileURL, uploadClip } from "../clips";
+import { usePhoneOrigin } from "../watch/usePhoneOrigin";
 import { applyDrawCommand } from "../watch/drawState";
 import { useOverlay } from "../watch/useOverlay";
 import "../watch/watchExtras.css";
@@ -570,8 +574,13 @@ function WatchPage() {
   // Menus render inside the player so they still show in fullscreen.
   const menuContainer = () => rootRef.current;
 
-  const saveClip = async (seconds) => {
+  // Saves the last `seconds` of the replay to the Pi's clip library, where
+  // any phone can watch, download and share it, and shows a QR code for it.
+  // `here` saves it as a file on this device instead (also the fallback when
+  // the Pi can't take it).
+  const saveClip = async (seconds, here = false) => {
     closeMenu();
+    if (saving) return;
     setSaving(true);
     try {
       const clip = await replay.save(seconds);
@@ -579,8 +588,26 @@ function WatchPage() {
         setNotice("Nothing recorded yet");
         return;
       }
-      downloadBlob(clip.blob, clipFilename());
-      setNotice(`Saved ${formatTime(clip.seconds)} clip`);
+      if (here) {
+        downloadBlob(clip.blob, clipFilename());
+        setNotice(`Saved ${formatTime(clip.seconds)} clip to this device`);
+        return;
+      }
+      let source = channelLabel(channel);
+      if (isPiCam) source = "Pi camera";
+      else if (isNetCam) source = netCamera?.name ?? "Camera";
+      try {
+        const saved = await uploadClip(apiBase, clip.blob, {
+          name: `${source} ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`,
+          source,
+          seconds: Math.round(clip.seconds),
+        });
+        setSavedClip({ id: saved.id, name: saved.name });
+        setNotice(`Saved ${formatTime(clip.seconds)} clip to TV Hub`);
+      } catch (error) {
+        downloadBlob(clip.blob, clipFilename());
+        setNotice(`${error.message} Saved it to this device instead.`);
+      }
     } catch (error) {
       console.error("Failed to save clip", error);
       setNotice("Could not save the clip");
@@ -604,6 +631,38 @@ function WatchPage() {
   if (drawing.strokes.length > 0 && hasReplay && !paused) {
     setDrawing({ ...drawing, strokes: [] });
   }
+
+  // The clip just saved to the Pi, for the QR code shown for a while.
+  const [savedClip, setSavedClip] = useState(null);
+  useEffect(() => {
+    if (!savedClip) return undefined;
+    const timer = setTimeout(() => setSavedClip(null), 30_000);
+    return () => clearTimeout(timer);
+  }, [savedClip]);
+  const [pickingClip, setPickingClip] = useState(false);
+  // Where phones reach this app (not "localhost" on the Pi's own screen).
+  const phoneOrigin = usePhoneOrigin();
+
+  // A saved clip shown beside the picture: { id, name, paused, restart }.
+  const [compare, setCompare] = useState(null);
+  const comparing = Boolean(compare) && !multiActive;
+  const compareCommand = (value) => {
+    if (!value || typeof value !== "object") return;
+    if (value.action === "open" && typeof value.id === "string" && /^[\w-]{1,64}$/.test(value.id)) {
+      setCompare({
+        id: value.id,
+        name: String(value.name ?? "Clip").slice(0, 60),
+        paused: false,
+        restart: 0,
+      });
+    } else if (value.action === "close") {
+      setCompare(null);
+    } else if (value.action === "toggle") {
+      setCompare((current) => current && { ...current, paused: !current.paused });
+    } else if (value.action === "restart") {
+      setCompare((current) => current && { ...current, paused: false, restart: current.restart + 1 });
+    }
+  };
 
   const cycleSpeed = () =>
     replay.setSpeed(SPEEDS[(SPEEDS.indexOf(replay.speed) + 1) % SPEEDS.length]);
@@ -637,6 +696,7 @@ function WatchPage() {
   const overlay = useOverlay();
   const screenState = {
     overlay: overlay.summary,
+    compare: comparing ? { id: compare.id, name: compare.name, paused: compare.paused } : null,
     speed: replay.speed,
     drawing: drawing.strokes.length > 0,
     channel,
@@ -682,6 +742,14 @@ function WatchPage() {
           chooseSource(value);
         }
         break;
+      case "compare":
+        if (!multiActive) compareCommand(value);
+        break;
+      case "saveClip": {
+        const seconds = Math.round(Number(value));
+        if (hasReplay && seconds >= 5) saveClip(Math.min(seconds, bufferMinutes * 60));
+        break;
+      }
       case "setSpeed":
         if (hasReplay) replay.setSpeed(Number(value));
         break;
@@ -833,7 +901,9 @@ function WatchPage() {
   return (
     <div
       ref={rootRef}
-      className={`watch-screen${showControls ? "" : " watch-screen--idle"}`}
+      className={`watch-screen${showControls ? "" : " watch-screen--idle"}${
+        comparing ? " watch-screen--compare" : ""
+      }`}
       onPointerMove={revealControls}
       onPointerDown={revealControls}
     >
@@ -871,6 +941,37 @@ function WatchPage() {
       )}
 
       {message && <div className="watch-message">{message}</div>}
+      {comparing && (
+        <CompareClip
+          src={clipFileURL(apiBase, compare.id)}
+          name={compare.name}
+          paused={compare.paused}
+          restart={compare.restart}
+          onError={() => {
+            setCompare(null);
+            setNotice("That clip couldn't be played");
+          }}
+        />
+      )}
+      {savedClip && phoneOrigin && (
+        <div className="watch-saved">
+          <QrCode text={`${phoneOrigin}/clips?clip=${encodeURIComponent(savedClip.id)}`} size={120} label="QR code for the saved clip" />
+          <span>
+            <strong>Clip saved</strong>
+            Scan to watch it on a phone
+          </span>
+        </div>
+      )}
+      <ClipPicker
+        open={pickingClip}
+        title="Compare with a clip"
+        selectedId={compare?.id}
+        onClose={() => setPickingClip(false)}
+        onPick={(clip) => {
+          setPickingClip(false);
+          compareCommand({ action: "open", id: clip.id, name: clip.name });
+        }}
+      />
       <Telestrator
         strokes={drawing.strokes}
         width={drawing.width}
@@ -1050,13 +1151,13 @@ function WatchPage() {
               >
                 Delay: {formatDelay(delaySetting)}
               </Button>
-              <Tooltip title="Save clip">
+              <Tooltip title="Clips: save and compare">
                 <span>
                   <IconButton
                     onClick={openMenu("save")}
-                    aria-label="Save clip"
+                    aria-label="Clips: save and compare"
                     aria-haspopup="menu"
-                    disabled={!hasReplay || saving}
+                    disabled={saving}
                   >
                     <SaveAltRounded />
                   </IconButton>
@@ -1212,15 +1313,41 @@ function WatchPage() {
         open={menu?.type === "save"}
         onClose={closeMenu}
       >
-        <ListSubheader>Save as a video file</ListSubheader>
+        <ListSubheader>Save to TV Hub&apos;s clips</ListSubheader>
         {SAVE_OPTIONS.filter((seconds) => seconds < buffered).map((seconds) => (
           <MenuItem key={seconds} onClick={() => saveClip(seconds)}>
             Last {formatTime(seconds)}
           </MenuItem>
         ))}
-        <MenuItem onClick={() => saveClip(bufferMinutes * 60)}>
+        <MenuItem disabled={!hasReplay} onClick={() => saveClip(bufferMinutes * 60)}>
           Everything ({formatTime(buffered)})
         </MenuItem>
+        <MenuItem
+          disabled={!hasReplay}
+          onClick={() => saveClip(Math.min(60, bufferMinutes * 60), true)}
+        >
+          Last minute, as a file on this device
+        </MenuItem>
+        <ListSubheader>Compare</ListSubheader>
+        {comparing ? (
+          <MenuItem
+            onClick={() => {
+              closeMenu();
+              setCompare(null);
+            }}
+          >
+            Close the clip beside the picture
+          </MenuItem>
+        ) : (
+          <MenuItem
+            onClick={() => {
+              closeMenu();
+              setPickingClip(true);
+            }}
+          >
+            Show a saved clip beside the picture…
+          </MenuItem>
+        )}
       </Menu>
 
       <Menu

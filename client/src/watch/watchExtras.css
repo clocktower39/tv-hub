@@ -140,3 +140,92 @@
 .watch-text-button--on.MuiButton-root {
   color: var(--tvh-accent);
 }
+
+/* --- Compare with a saved clip -------------------------------------------
+   The TV's own picture (and anything drawn on it) keeps the left half; the
+   clip takes the right. A tall screen stacks them instead. */
+
+.watch-screen--compare .watch-video,
+.watch-screen--compare .watch-draw,
+.watch-screen--compare .watch-message {
+  right: 50%;
+  width: 50%;
+}
+
+.watch-compare {
+  position: absolute;
+  inset: 0 0 0 50%;
+  border-left: 3px solid #000;
+  background: #0b0b0b;
+}
+
+.watch-compare__video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.watch-compare__label {
+  position: absolute;
+  top: 22px;
+  left: 16px;
+  max-width: calc(100% - 32px);
+  overflow: hidden;
+  padding: 4px 12px;
+  border: 1px solid var(--tvh-border);
+  border-radius: 999px;
+  background: rgba(28, 27, 26, 0.7);
+  font-size: clamp(0.85rem, 1vw, 1.1rem);
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (orientation: portrait) {
+  .watch-screen--compare .watch-video,
+  .watch-screen--compare .watch-draw,
+  .watch-screen--compare .watch-message {
+    right: 0;
+    bottom: 50%;
+    width: 100%;
+    height: 50%;
+  }
+
+  .watch-compare {
+    inset: 50% 0 0 0;
+    border-left: 0;
+    border-top: 3px solid #000;
+  }
+
+  .watch-compare__label {
+    top: 12px;
+  }
+}
+
+/* The QR code for a clip that was just saved to the Pi. */
+.watch-saved {
+  position: absolute;
+  left: max(16px, env(safe-area-inset-left));
+  bottom: 132px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px 10px 10px;
+  border: 1px solid var(--tvh-border);
+  border-radius: 14px;
+  background: rgba(28, 27, 26, 0.85);
+  font-size: clamp(0.8rem, 1vw, 1.05rem);
+  pointer-events: none;
+}
+
+.watch-saved .qr-code {
+  display: block;
+  border-radius: 6px;
+}
+
+.watch-saved strong {
+  display: block;
+  font-size: 1.15em;
+}

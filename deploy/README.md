@@ -168,6 +168,31 @@ Tips:
 - The picture is about a second behind the camera. For a tighter mirror, lower
   the camera's "I-frame interval" (keyframe interval) to 1 second.
 
+## Coaching tools on the TV
+
+All of these are run from a phone under **Screens**, for the TV it is paired
+with.
+
+- **Pairing by QR code:** a TV with no picture yet (and any TV no phone has
+  paired with) shows a QR code under its name. Scanning it opens TV Hub on
+  the phone already paired with that TV; the 4-digit code still works too.
+  **New code** in the TV's settings menu makes old QR codes stop working.
+- **Timer:** a countdown (1:00, 1:30, 2:30, 5:00, or ±15 s) or a stopwatch at
+  the top of the TV. The last ten seconds turn red and it shows TIME at zero.
+- **Scoreboard:** two names and scores at the bottom of the TV.
+- **Slow motion:** replay at half or quarter speed, and step a frame at a time
+  (on the TV's own keyboard: `S` for speed, `,` and `.` for frames). A delay
+  always runs at full speed.
+- **Draw on the picture:** the TV pauses and sends the phone a still; lines
+  drawn on it with a finger appear on the TV, and go away when it plays
+  again.
+- **Save a clip:** the last 15, 30 or 60 seconds of what the TV is showing
+  go to the Pi's clip library (see below). The TV then shows a QR code for
+  the clip for half a minute, so an athlete can scan it and watch on their
+  own phone.
+- **Compare with a clip:** a saved clip plays on a loop beside the TV's own
+  picture, which keeps its delay and replay.
+
 ## Clips and recording on the Pi
 
 **Settings → Saved clips** (`/clips`) lists the videos kept on the Pi. Any

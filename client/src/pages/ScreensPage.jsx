@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   Button,
   Dialog,
@@ -43,7 +43,9 @@ import {
 } from "../replay/limits";
 import OverlayControls from "../screens/OverlayControls";
 import DrawPad from "../screens/DrawPad";
+import { ClipPicker } from "../clips";
 import CameraManager from "../cameras/CameraManager";
+import PtzPad from "../cameras/PtzPad";
 import { useCameras } from "../cameras/useCameras";
 import { netCameraId, netSource } from "../cameras/api";
 import { MAX_TILES, channelSource, sourceLabel } from "../watch/sources";
@@ -229,6 +231,7 @@ function RenameDialog({ open, name, onClose, onSave }) {
 function ScreenControls({ screen, send, liveChannels, cameras }) {
   const state = screen.state ?? {};
   const [scrub, setScrub] = useState(null);
+  const [pickingClip, setPickingClip] = useState(false);
   const watching = state.status === "watching";
   const tiles = state.tiles ?? [];
   const multi = tiles.length >= 2;
@@ -325,6 +328,16 @@ function ScreenControls({ screen, send, liveChannels, cameras }) {
           on it.
         </p>
       </section>
+
+      {/* Pan, tilt and zoom, when the TV is showing a camera that can move
+          (the pad shows nothing for one that can't). */}
+      {!multi && netCameraId(state.source) && (
+        <PtzPad
+          key={netCameraId(state.source)}
+          cameraId={netCameraId(state.source)}
+          quiet
+        />
+      )}
 
       {tileChoices.length >= 2 && (
         <section className="sc-section" aria-labelledby="sc-multi">
@@ -484,6 +497,55 @@ function ScreenControls({ screen, send, liveChannels, cameras }) {
               <SkipNextRounded />
             </IconButton>
           </div>
+        </section>
+      )}
+
+      {canReplay && state.hasReplay && (
+        <section className="sc-section" aria-labelledby="sc-clips">
+          <h2 className="sc-heading" id="sc-clips">
+            Clips
+          </h2>
+          <ToggleButtonGroup fullWidth size="small" aria-label="Save a clip from the TV">
+            {[15, 30, 60].map((seconds) => (
+              <ToggleButton
+                key={seconds}
+                value={seconds}
+                disabled={state.buffered < 5}
+                onClick={() => send("saveClip", seconds)}
+              >
+                Save last {seconds} s
+              </ToggleButton>
+            ))}
+          </ToggleButtonGroup>
+          {state.compare ? (
+            <div className="sc-timer__run">
+              <Button
+                variant="contained"
+                onClick={() => send("compare", { action: "toggle" })}
+              >
+                {state.compare.paused ? "Play the clip" : "Pause the clip"}
+              </Button>
+              <Button onClick={() => send("compare", { action: "restart" })}>Restart</Button>
+              <Button onClick={() => send("compare", { action: "close" })}>Close</Button>
+            </div>
+          ) : (
+            <Button variant="outlined" onClick={() => setPickingClip(true)}>
+              Compare with a saved clip
+            </Button>
+          )}
+          <p className="sc-hint">
+            Saved clips are under <Link to="/clips">Settings → Saved clips</Link>, to watch,
+            download and share.
+          </p>
+          <ClipPicker
+            open={pickingClip}
+            title="Show beside the TV's picture"
+            onClose={() => setPickingClip(false)}
+            onPick={(clip) => {
+              setPickingClip(false);
+              send("compare", { action: "open", id: clip.id, name: clip.name });
+            }}
+          />
         </section>
       )}
 
