@@ -1,0 +1,56 @@
+/* Camera thumbnails in the camera manager and pickers. */
+
+.cam-thumb {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  width: 64px;
+  aspect-ratio: 16 / 9;
+  border-radius: 8px;
+  background: var(--tvh-surface-pressed);
+  color: var(--tvh-text-faint);
+}
+
+.cam-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* Camera choices on the Screens page: as many as there are, wrapping. */
+.cam-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cam-choices .MuiToggleButton-root {
+  flex: 1 1 calc(50% - 8px);
+  min-width: 0;
+  gap: 6px;
+  border-radius: var(--tvh-radius) !important;
+  border-left: 1px solid var(--tvh-border) !important;
+  text-transform: none;
+}
+
+.cam-choices .MuiToggleButton-root > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cam-manage {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+}
+
+.cam-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+}

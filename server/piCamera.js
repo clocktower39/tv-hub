@@ -82,9 +82,16 @@ function cameraCommand() {
   };
 }
 
+// Also used for network cameras that have to be re-encoded to JPEG (see
+// cameras/index.js): pass `command` (a function returning { command, args },
+// asked each time the process starts), a `label` for the log and `explain`
+// for its error messages.
 class PiCamera {
-  constructor() {
-    this.cmd = cameraCommand();
+  constructor({ command, label = "Pi camera", explain: explainError = explain } = {}) {
+    this.getCommand = command || null;
+    this.label = label;
+    this.explain = explainError;
+    this.cmd = command ? command() : cameraCommand();
     this.viewers = new Set(); // { res, busy }
     this.process = null;
     this.buffer = Buffer.alloc(0);
@@ -124,7 +131,7 @@ class PiCamera {
   // Express handler for GET /api/picam/stream.mjpeg.
   serve(req, res) {
     if (!this.available) {
-      res.status(404).json({ error: "No Pi camera tool (rpicam-vid) found" });
+      res.status(404).json({ error: `${this.label}: nothing to run it with` });
       return;
     }
     res.writeHead(200, {
@@ -151,7 +158,9 @@ class PiCamera {
   }
 
   start() {
-    if (this.process || this.restartTimer || !this.cmd) return;
+    if (this.process || this.restartTimer) return;
+    if (this.getCommand) this.cmd = this.getCommand();
+    if (!this.cmd) return;
     this.error = null;
     this.buffer = Buffer.alloc(0);
     this.stderrTail = "";
@@ -160,7 +169,7 @@ class PiCamera {
     });
     child.stopRequested = false;
     this.process = child;
-    console.log(`Pi camera: started ${this.name}`);
+    console.log(`${this.label}: started ${this.name}`);
 
     child.stdout.on("data", (chunk) => this.onData(chunk));
     child.stderr.on("data", (chunk) => {
@@ -177,8 +186,11 @@ class PiCamera {
       if (!this.error) {
         const lines = this.stderrTail.trim().split("\n");
         const reason = lines[lines.length - 1] || `exit code ${code}`;
-        this.error = explain(reason);
-        console.warn(`Pi camera: ${this.name} stopped: ${reason}`);
+        this.error = this.explain(reason);
+        // (Any login in a quoted address stays out of the log.)
+        console.warn(
+          `${this.label}: ${this.name} stopped: ${reason.replace(/(\w+:\/\/)[^\s/@]*@/g, "$1")}`
+        );
       }
       // Still being watched: the camera hiccuped (or is busy). Try again.
       if (this.viewers.size > 0) {
@@ -199,7 +211,7 @@ class PiCamera {
       this.restartTimer = null;
       const child = this.process;
       if (child) {
-        console.log("Pi camera: stopped (nobody watching)");
+        console.log(`${this.label}: stopped (nobody watching)`);
         child.stopRequested = true;
         child.kill("SIGTERM");
       }

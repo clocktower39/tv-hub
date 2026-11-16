@@ -45,6 +45,9 @@ import {
   piCameraURL,
   startPiCameraStream,
 } from "../picam/piCameraStream";
+import { startNetCameraStream } from "../cameras/netCameraStream";
+import { useCameras } from "../cameras/useCameras";
+import { netCameraId, netSource } from "../cameras/api";
 import { formatDelay, formatTime } from "../lib/format";
 import {
   BUFFER_OPTIONS,
@@ -65,6 +68,8 @@ const PILL_LABELS = {
   "connection failed": "Failed",
   "camera stalled": "No picture",
   "no pi camera": "No camera",
+  "camera error": "No picture",
+  "camera removed": "No camera",
 };
 
 const STATUS_LABELS = {
@@ -74,7 +79,9 @@ const STATUS_LABELS = {
   reconnecting: "Reconnecting…",
   watching: "Live",
   "connection failed": "Connection failed",
-  "camera stalled": "The Pi camera stopped sending pictures. Retrying…",
+  "camera stalled": "The camera stopped sending pictures. Retrying…",
+  "camera error": "The camera isn't sending video. Retrying…",
+  "camera removed": "This camera was removed from TV Hub. Pick something else to show.",
   "no pi camera":
     "This TV Hub has no Pi camera (rpicam-vid isn't installed on the Pi).",
 };
@@ -104,14 +111,16 @@ function clipFilename() {
   )}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.webm`;
 }
 
-// What the TV shows: a phone's broadcast, the Pi's own camera module, or an
-// MJPEG IP camera set in Settings. Remembered per device.
+// What the TV shows: a phone's broadcast, the Pi's own camera module, an
+// MJPEG IP camera set in Settings, or a saved network camera
+// ("net:<camera id>"). Remembered per device.
 const SOURCES = ["phone", "picam", "camera"];
+const isSource = (value) => SOURCES.includes(value) || Boolean(netCameraId(value));
 
 function readSource() {
   try {
     const saved = localStorage.getItem("watch.source");
-    return SOURCES.includes(saved) ? saved : "phone";
+    return isSource(saved) ? saved : "phone";
   } catch {
     return "phone";
   }
@@ -133,6 +142,14 @@ function WatchPage() {
   // GET /api/picam/status: { available, running, error, ... }
   const [picam, setPicam] = useState(null);
   const isPiCam = sourceSetting === "picam";
+  const netId = netCameraId(sourceSetting);
+  const isNetCam = Boolean(netId);
+  // Sources the server streams to us (as opposed to a phone over WebRTC).
+  const isStreamCam = isPiCam || isNetCam;
+  const { cameras } = useCameras();
+  const netCamera = cameras?.find((camera) => camera.id === netId) ?? null;
+  // The server's reason a network camera has no picture.
+  const [cameraError, setCameraError] = useState(null);
   const channels = useChannels();
   const [cameraState, setCameraState] = useState("loading"); // loaded | error
   const [status, setStatus] = useState("idle");
@@ -180,27 +197,38 @@ function WatchPage() {
     socketRef.current = null;
   };
 
-  // The Pi camera stands in for a phone broadcast: same live picture, same
-  // replay buffer, no WebRTC.
-  const watchPiCamera = () => {
+  // The Pi camera or a network camera stands in for a phone broadcast: same
+  // live picture, same replay buffer, no WebRTC.
+  const watchCamera = () => {
     setStatus("connecting");
-    const camera = startPiCameraStream(piCameraURL(apiBase), {
-      onStatus: (next) => {
-        if (picamRef.current !== camera) return;
-        if (next === "live") {
-          setStatus("watching");
-          startSession(camera.stream);
-        } else if (next === "stalled") {
-          setStatus("camera stalled");
-        } else if (next === "unavailable") {
-          setStatus("no pi camera");
-        } else {
-          setStatus(next); // connecting | reconnecting
+    setCameraError(null);
+    const onStatus = (next, detail) => {
+      if (picamRef.current !== camera) return;
+      if (next === "live") {
+        // Read again each time: a reconnect can make a new stream.
+        if (liveVideoRef.current && liveVideoRef.current.srcObject !== camera.stream) {
+          liveVideoRef.current.srcObject = camera.stream;
+          liveVideoRef.current.play().catch(() => {});
         }
-      },
-    });
+        setCameraError(null);
+        setStatus("watching");
+        startSession(camera.stream);
+      } else if (next === "stalled") {
+        setStatus("camera stalled");
+      } else if (next === "unavailable") {
+        setStatus(isNetCam ? "camera removed" : "no pi camera");
+      } else if (next === "error") {
+        setCameraError(detail || null);
+        setStatus("camera error");
+      } else {
+        setStatus(next); // connecting | reconnecting
+      }
+    };
+    const camera = isNetCam
+      ? startNetCameraStream(apiBase, netId, { onStatus })
+      : startPiCameraStream(piCameraURL(apiBase), { onStatus });
     picamRef.current = camera;
-    if (liveVideoRef.current) {
+    if (liveVideoRef.current && camera.stream) {
       liveVideoRef.current.srcObject = camera.stream;
       liveVideoRef.current.play().catch(() => {});
     }
@@ -209,8 +237,8 @@ function WatchPage() {
   const startWatching = () => {
     stoppedRef.current = false;
     teardown();
-    if (isPiCam) {
-      watchPiCamera();
+    if (isStreamCam) {
+      watchCamera();
       return;
     }
     getIceServers(apiBase);
@@ -317,12 +345,13 @@ function WatchPage() {
   // mount-time copies are safe.
   // Re-runs on a channel change too (a new channel is a new broadcast), but a
   // TV someone stopped stays stopped until they start it again.
-  // Switching to or from the Pi camera restarts it the same way.
+  // Switching to or from a camera restarts it the same way.
+  const streamSource = isStreamCam ? sourceSetting : "phone";
   useEffect(() => {
     if (!stoppedRef.current) startWatching();
     return teardown;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [socketURL, channel, isPiCam]);
+  }, [socketURL, channel, streamSource]);
 
   // Whether this TV Hub has a Pi camera (for the source menu), and its error
   // message when it won't start. Checked once otherwise; while it's the
@@ -397,9 +426,9 @@ function WatchPage() {
 
   const chooseSource = (next) => {
     setMenu(null);
-    if (!SOURCES.includes(next) || next === sourceSetting) return;
+    if (!isSource(next) || next === sourceSetting) return;
     // The replay buffer belongs to the old source.
-    if (next === "picam" || sourceSetting === "picam") endSession();
+    if (next === "picam" || netCameraId(next) || isStreamCam) endSession();
     setSourceSetting(next);
     setCameraState("loading");
     try {
@@ -480,7 +509,10 @@ function WatchPage() {
   const screenState = {
     channel,
     status,
-    source: isCamera ? "camera" : isPiCam ? "picam" : "phone",
+    source: isCamera ? "camera" : isStreamCam ? sourceSetting : "phone",
+    // For the phone's picker; the name too, in case this TV shows a camera
+    // the phone hasn't loaded yet.
+    sourceName: isNetCam ? netCamera?.name ?? "Camera" : null,
     picamAvailable: Boolean(picam?.available),
     cameraAvailable: Boolean(cameraURL),
     review: showingReview,
@@ -509,7 +541,8 @@ function WatchPage() {
         if (
           value === "phone" ||
           (value === "camera" && cameraURL) ||
-          (value === "picam" && picam?.available)
+          (value === "picam" && picam?.available) ||
+          cameras?.some((camera) => camera.id === netCameraId(value))
         ) {
           chooseSource(value);
         }
@@ -570,6 +603,7 @@ function WatchPage() {
   else if (isReplay) pill = `REPLAY −${formatTime(behind)}`;
   else pill = PILL_LABELS[status] ?? status;
   if (isPiCam) pill = `PI CAMERA · ${pill}`;
+  else if (isNetCam) pill = `${(netCamera?.name ?? "Camera").toUpperCase()} · ${pill}`;
   else if (!isCamera) pill = `CH ${channel} · ${pill}`;
 
   let message = null;
@@ -582,7 +616,7 @@ function WatchPage() {
   } else if (showingReview) {
     message = isLive ? null : STATUS_LABELS[status] ?? status;
   } else if (isReplay && delayActive && tick?.stalled === "no-video") {
-    message = "No new video from the phone — waiting…";
+    message = `No new video from the ${isStreamCam ? "camera" : "phone"} — waiting…`;
   } else if (isReplay && delayActive && tick?.stalled === "rebuilding") {
     message = "Rebuilding the delay…";
   } else if (delayBuilding) {
@@ -592,6 +626,12 @@ function WatchPage() {
   } else if (!isReplay && !isLive) {
     message = STATUS_LABELS[status] ?? status;
     if (isPiCam && status === "connecting") message = "Starting the Pi camera…";
+    if (isNetCam && (status === "connecting" || status === "reconnecting")) {
+      message = `Connecting to ${netCamera?.name ?? "the camera"}…`;
+    }
+    if (isNetCam && status === "camera error" && cameraError) {
+      message = `${netCamera?.name ?? "Camera"}: ${cameraError}`;
+    }
   }
   // The server's reason the Pi camera won't start (busy, not detected, …).
   if (isPiCam && !isLive && picam?.error) {
@@ -741,7 +781,7 @@ function WatchPage() {
 
           <div className="watch-spacer" />
 
-          {!isCamera && !isPiCam && (
+          {!isCamera && !isStreamCam && (
             <Button
               className="watch-text-button"
               startIcon={<LiveTvRounded />}
@@ -751,14 +791,20 @@ function WatchPage() {
               {channelLabel(channel)}
             </Button>
           )}
-          {(cameraURL || picam?.available || isPiCam) && (
+          {(cameraURL || picam?.available || isStreamCam || cameras?.length > 0) && (
             <Button
               className="watch-text-button"
               startIcon={<LinkedCameraRounded />}
               onClick={openMenu("source")}
               aria-haspopup="menu"
             >
-              {isCamera ? "IP camera" : isPiCam ? "Pi camera" : "Phone"}
+              {isCamera
+                ? "IP camera"
+                : isPiCam
+                  ? "Pi camera"
+                  : isNetCam
+                    ? netCamera?.name ?? "Camera"
+                    : "Phone"}
             </Button>
           )}
           {replay.supported && !isCamera && (
@@ -827,7 +873,7 @@ function WatchPage() {
       >
         <ListSubheader>Show on the TV</ListSubheader>
         <MenuItem
-          selected={!isCamera && !isPiCam}
+          selected={!isCamera && !isStreamCam}
           onClick={() => chooseSource("phone")}
         >
           Phone broadcast
@@ -842,6 +888,15 @@ function WatchPage() {
             IP camera
           </MenuItem>
         )}
+        {(cameras ?? []).map((camera) => (
+          <MenuItem
+            key={camera.id}
+            selected={camera.id === netId}
+            onClick={() => chooseSource(netSource(camera.id))}
+          >
+            {camera.name}
+          </MenuItem>
+        ))}
       </Menu>
 
       <Menu

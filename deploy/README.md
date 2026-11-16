@@ -66,6 +66,43 @@ Tips:
   → Open Spotify*. The **Apps** tab's pin icon makes a one-tap shortcut.
 - Keys a TV doesn't have are greyed out on the remote.
 
+## Network cameras (RTSP)
+
+IP cameras on the same network can be shown on any TV, with the same delay
+and replay as a phone broadcast. The Pi needs ffmpeg:
+
+```sh
+sudo apt install -y ffmpeg
+```
+
+Then, on a phone: **Screens → Cameras → Add**.
+
+- **Found on the network:** cameras that speak ONVIF are listed by themselves
+  (some need ONVIF turned on in their own settings first). Tap **Add** and
+  enter the camera's user name and password; TV Hub asks the camera for its
+  stream address.
+- **By address:** any camera with an RTSP address, e.g.
+  `rtsp://192.168.1.50:554/stream1`. The part after the IP address differs by
+  brand (Amcrest / Dahua: `/cam/realmonitor?channel=1&subtype=0`, Hikvision:
+  `/Streaming/Channels/101`, Reolink: `/h264Preview_01_main`, Tapo:
+  `/stream1`).
+- **Test** shows what the camera sends. **H.264** is passed straight on to the
+  TVs, which costs the Pi almost nothing, so several cameras are fine.
+  **H.265** has to be re-encoded on the Pi (heavy, and limited to 720p):
+  switch the camera to H.264 in its own settings if you can.
+
+To show a camera, pick it on the TV's Watch screen (the source button) or from
+a phone under **Screens**.
+
+Tips:
+
+- Give each camera a fixed IP address in the router, so its address doesn't
+  change.
+- Camera logins are saved on the Pi in `server/data/cameras.json` (readable
+  only by the user TV Hub runs as) and are never sent to phones.
+- The picture is about a second behind the camera. For a tighter mirror, lower
+  the camera's "I-frame interval" (keyframe interval) to 1 second.
+
 ## Pi camera module
 
 Browsers can't open a Pi camera module directly: Raspberry Pi OS runs it

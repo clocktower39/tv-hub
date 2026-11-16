@@ -1,0 +1,38 @@
+// Saved network cameras in server/data/cameras.json. The file holds camera
+// logins, so it is written owner-only and never sent to browsers as is.
+const fs = require("fs");
+const path = require("path");
+const { DATA_DIR } = require("../tv/store");
+
+const FILE = path.join(DATA_DIR, "cameras.json");
+
+function load() {
+  try {
+    const data = JSON.parse(fs.readFileSync(FILE, "utf8"));
+    return { cameras: Array.isArray(data.cameras) ? data.cameras : [] };
+  } catch (error) {
+    if (error.code !== "ENOENT") {
+      console.warn(`Cameras: couldn't read ${FILE}:`, error.message);
+    }
+    return { cameras: [] };
+  }
+}
+
+let writing = Promise.resolve();
+
+// One write at a time, through a temp file, so a crash can't leave half a
+// file behind.
+function save(data) {
+  const text = JSON.stringify(data, null, 2);
+  writing = writing
+    .then(async () => {
+      await fs.promises.mkdir(DATA_DIR, { recursive: true });
+      const temp = `${FILE}.tmp`;
+      await fs.promises.writeFile(temp, text, { mode: 0o600 });
+      await fs.promises.rename(temp, FILE);
+    })
+    .catch((error) => console.error("Cameras: couldn't save:", error.message));
+  return writing;
+}
+
+module.exports = { load, save, FILE };

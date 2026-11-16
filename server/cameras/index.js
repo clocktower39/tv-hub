@@ -1,0 +1,396 @@
+// Network (RTSP) cameras as sources for the Watch page.
+//
+//   GET    /api/cameras                    saved cameras (no logins)
+//   POST   /api/cameras/discover           scan the network (ONVIF)
+//   POST   /api/cameras                    add { name?, url } or
+//                                          { name?, service } (found by the
+//                                          scan), with { username, password }
+//   PATCH  /api/cameras/:id                { name?, url?, subUrl?, username?,
+//                                          password? }
+//   DELETE /api/cameras/:id
+//   POST   /api/cameras/:id/test           what the camera sends
+//   GET    /api/cameras/:id/status
+//   GET    /api/cameras/:id/snapshot.jpg   a still picture
+//   GET    /api/cameras/:id/stream.mp4     live, as sent by the camera
+//   GET    /api/cameras/:id/stream.mjpeg   live, re-encoded to JPEG (for
+//                                          H.265 cameras and browsers
+//                                          without Media Source Extensions)
+//
+// Add ?sub=1 to the last three for the camera's small second stream.
+const crypto = require("crypto");
+const { execFile } = require("child_process");
+const express = require("express");
+const store = require("./store");
+const onvif = require("./onvif");
+const { CameraFeed } = require("./feed");
+const { PiCamera } = require("../piCamera");
+const {
+  FFMPEG,
+  FFPROBE,
+  ANY_INPUT,
+  ffmpegAvailable,
+  isRtsp,
+  inputArgs,
+  probeArgs,
+  explain,
+} = require("./ffmpeg");
+
+const MAX_CAMERAS = 32;
+const SNAPSHOT_TTL_MS = 15_000;
+const NO_FFMPEG = "ffmpeg isn't installed on the Pi (sudo apt install -y ffmpeg).";
+
+const fail = (code, message) => Object.assign(new Error(message), { code });
+const ERROR_STATUS = { BAD_REQUEST: 400, DENIED: 403, NOT_FOUND: 404, NO_FFMPEG: 501 };
+const cleanText = (value, max = 40) =>
+  typeof value === "string" ? value.replace(/[\u0000-\u001f]/g, "").trim().slice(0, max) : "";
+
+// Checks a stream address and takes any login out of it:
+// { url, username, password }.
+function parseAddress(value) {
+  const text = cleanText(value, 500);
+  if (!text) throw fail("BAD_REQUEST", "The camera needs an address.");
+  if (!isRtsp(text)) {
+    if (ANY_INPUT) return { url: text };
+    throw fail("BAD_REQUEST", "The address should start with rtsp:// (like rtsp://192.168.1.50:554/stream1).");
+  }
+  let url;
+  try {
+    url = new URL(text);
+  } catch {
+    throw fail("BAD_REQUEST", "That isn't a valid camera address.");
+  }
+  if (!url.hostname) throw fail("BAD_REQUEST", "That isn't a valid camera address.");
+  const login = url.username
+    ? {
+        username: decodeURIComponent(url.username),
+        password: decodeURIComponent(url.password),
+      }
+    : {};
+  url.username = "";
+  url.password = "";
+  return { url: url.toString(), ...login };
+}
+
+const hostOf = (camera) => {
+  try {
+    return new URL(camera.url).host;
+  } catch {
+    return null;
+  }
+};
+
+// passthrough until an admin PIN guards the management routes.
+const open = (req, res, next) => next();
+
+function createCameras({ io, requireAdmin = open }) {
+  const data = store.load();
+  const feeds = new Map(); // `${id}|${sub}|${kind}` -> CameraFeed | PiCamera
+  const snapshots = new Map(); // `${id}|${sub}` -> { at, promise }
+
+  const persist = () => store.save(data);
+  const changed = () => io.emit("cameras:changed");
+  const find = (id) => data.cameras.find((camera) => camera.id === id);
+  const need = (id) => {
+    const camera = find(id);
+    if (!camera) throw fail("NOT_FOUND", "No such camera.");
+    return camera;
+  };
+
+  const describe = (camera) => ({
+    id: camera.id,
+    name: camera.name,
+    host: hostOf(camera),
+    hasLogin: Boolean(camera.username),
+    hasSub: Boolean(camera.subUrl),
+  });
+
+  function feed(camera, sub, kind) {
+    const key = `${camera.id}|${sub ? 1 : 0}|${kind}`;
+    let entry = feeds.get(key);
+    if (!entry) {
+      const current = () => find(camera.id);
+      entry =
+        kind === "mp4"
+          ? new CameraFeed(current, { sub })
+          : new PiCamera({
+              label: `Camera "${camera.name}" (JPEG)`,
+              explain,
+              command: () => {
+                const now = current();
+                if (!now) return null;
+                return {
+                  command: FFMPEG,
+                  args: [
+                    ...inputArgs(now, { sub }),
+                    // No bigger than 720p: every viewer gets every frame as
+                    // a full picture, which is a lot of Wi-Fi.
+                    "-vf", "scale='min(1280,iw)':-2",
+                    "-c:v", "mjpeg",
+                    "-q:v", "6",
+                    "-f", "mjpeg",
+                    "pipe:1",
+                  ],
+                };
+              },
+            });
+      feeds.set(key, entry);
+    }
+    return entry;
+  }
+
+  // Stops and forgets everything running for a camera (it changed or went).
+  function forget(id) {
+    for (const [key, entry] of feeds) {
+      if (!key.startsWith(`${id}|`)) continue;
+      if (entry instanceof CameraFeed) entry.stop();
+      else entry.stopNow();
+      feeds.delete(key);
+    }
+    for (const key of snapshots.keys()) {
+      if (key.startsWith(`${id}|`)) snapshots.delete(key);
+    }
+  }
+
+  function snapshot(camera, sub) {
+    const key = `${camera.id}|${sub ? 1 : 0}`;
+    const cached = snapshots.get(key);
+    if (cached && Date.now() - cached.at < SNAPSHOT_TTL_MS) return cached.promise;
+    const promise = new Promise((resolve, reject) => {
+      execFile(
+        FFMPEG,
+        [
+          ...inputArgs(camera, { sub }),
+          "-frames:v", "1",
+          "-vf", "scale='min(640,iw)':-2",
+          "-f", "mjpeg",
+          "pipe:1",
+        ],
+        { encoding: "buffer", timeout: 12_000, maxBuffer: 8 * 1024 * 1024 },
+        (error, stdout, stderr) => {
+          if (stdout?.length) return resolve(stdout);
+          const lines = String(stderr || error?.message || "").trim().split("\n");
+          return reject(new Error(explain(lines[lines.length - 1] || "No picture.")));
+        }
+      );
+    });
+    snapshots.set(key, { at: Date.now(), promise });
+    promise.catch(() => {
+      if (snapshots.get(key)?.promise === promise) snapshots.delete(key);
+    });
+    return promise;
+  }
+
+  function test(camera, sub) {
+    return new Promise((resolve, reject) => {
+      execFile(
+        FFPROBE,
+        probeArgs(camera, { sub }),
+        { timeout: 12_000 },
+        (error, stdout, stderr) => {
+          let stream = null;
+          try {
+            [stream] = JSON.parse(stdout).streams || [];
+          } catch {
+            // No answer to read.
+          }
+          if (!stream) {
+            const lines = String(stderr || error?.message || "").trim().split("\n");
+            return reject(new Error(explain(lines[lines.length - 1] || "The camera sent no video.")));
+          }
+          const [frames, per] = String(stream.avg_frame_rate || "").split("/").map(Number);
+          return resolve({
+            codec: stream.codec_name,
+            width: stream.width,
+            height: stream.height,
+            fps: per ? Math.round(frames / per) : null,
+            // Only H.264 can be passed on untouched; anything else is
+            // re-encoded, which costs the Pi a lot more.
+            direct: stream.codec_name === "h264",
+          });
+        }
+      );
+    });
+  }
+
+  // --- Routes ----------------------------------------------------------
+
+  const router = express.Router();
+  const handle = (fn) => async (req, res) => {
+    try {
+      const result = await fn(req, res);
+      if (!res.headersSent) res.json(result ?? { ok: true });
+    } catch (error) {
+      const code = ERROR_STATUS[error.code] || 502;
+      if (!res.headersSent) res.status(code).json({ error: error.message, code: error.code || null });
+    }
+  };
+  const needFfmpeg = () => {
+    if (!ffmpegAvailable()) throw fail("NO_FFMPEG", NO_FFMPEG);
+  };
+
+  router.get(
+    "/",
+    handle(() => ({ cameras: data.cameras.map(describe), ffmpeg: ffmpegAvailable() }))
+  );
+
+  router.post(
+    "/discover",
+    requireAdmin,
+    handle(async () => {
+      const found = await onvif.discover();
+      const known = new Set(data.cameras.map((camera) => hostOf(camera)?.split(":")[0]));
+      return {
+        found: found.map((camera) => ({ ...camera, added: known.has(camera.host) })),
+      };
+    })
+  );
+
+  router.post(
+    "/",
+    requireAdmin,
+    handle(async (req) => {
+      if (data.cameras.length >= MAX_CAMERAS) throw fail("BAD_REQUEST", "That's the most cameras TV Hub keeps.");
+      const body = req.body || {};
+      let address;
+      let login = {
+        username: cleanText(body.username, 80),
+        password: typeof body.password === "string" ? body.password.slice(0, 120) : "",
+      };
+      if (body.url) {
+        const parsed = parseAddress(body.url);
+        address = { url: parsed.url, subUrl: null };
+        if (parsed.username && !login.username) {
+          login = { username: parsed.username, password: parsed.password };
+        }
+      } else if (typeof body.service === "string" && /^https?:\/\//.test(body.service)) {
+        // Found by the scan: ask the camera itself for its addresses.
+        const found = await onvif.streamAddresses(
+          body.service.slice(0, 300),
+          login.username,
+          login.password
+        );
+        address = {
+          url: parseAddress(found.url).url,
+          subUrl: found.subUrl ? parseAddress(found.subUrl).url : null,
+        };
+      } else {
+        throw fail("BAD_REQUEST", "The camera needs an address.");
+      }
+      if (data.cameras.some((camera) => camera.url === address.url)) {
+        throw fail("BAD_REQUEST", "That camera is already added.");
+      }
+      const camera = {
+        id: crypto.randomUUID(),
+        name: cleanText(body.name) || `Camera ${data.cameras.length + 1}`,
+        ...address,
+        ...login,
+        addedAt: Date.now(),
+      };
+      data.cameras.push(camera);
+      await persist();
+      changed();
+      return describe(camera);
+    })
+  );
+
+  router.patch(
+    "/:id",
+    requireAdmin,
+    handle(async (req) => {
+      const camera = need(req.params.id);
+      const body = req.body || {};
+      const next = {};
+      if (body.url !== undefined) {
+        const parsed = parseAddress(body.url);
+        next.url = parsed.url;
+        if (parsed.username) Object.assign(next, { username: parsed.username, password: parsed.password });
+      }
+      if (body.subUrl !== undefined) {
+        next.subUrl = body.subUrl ? parseAddress(body.subUrl).url : null;
+      }
+      if (body.username !== undefined) next.username = cleanText(body.username, 80);
+      // An empty password with a user name means "keep the saved one".
+      if (typeof body.password === "string" && (body.password || !next.username)) {
+        next.password = body.password.slice(0, 120);
+      }
+      const name = cleanText(body.name);
+      if (name) next.name = name;
+      const streamChanged = ["url", "subUrl", "username", "password"].some(
+        (key) => key in next && next[key] !== camera[key]
+      );
+      Object.assign(camera, next);
+      if (streamChanged) forget(camera.id);
+      await persist();
+      changed();
+      return describe(camera);
+    })
+  );
+
+  router.delete(
+    "/:id",
+    requireAdmin,
+    handle(async (req) => {
+      const camera = need(req.params.id);
+      data.cameras.splice(data.cameras.indexOf(camera), 1);
+      forget(camera.id);
+      await persist();
+      changed();
+    })
+  );
+
+  router.post(
+    "/:id/test",
+    handle((req) => {
+      needFfmpeg();
+      return test(need(req.params.id), req.query.sub === "1");
+    })
+  );
+
+  router.get(
+    "/:id/status",
+    handle((req) => {
+      const camera = need(req.params.id);
+      const sub = req.query.sub === "1" ? 1 : 0;
+      const direct = feeds.get(`${camera.id}|${sub}|mp4`);
+      const jpeg = feeds.get(`${camera.id}|${sub}|mjpeg`);
+      return {
+        ...describe(camera),
+        ffmpeg: ffmpegAvailable(),
+        direct: direct ? direct.status() : null,
+        jpeg: jpeg ? jpeg.status() : null,
+        error: direct?.error || jpeg?.error || (ffmpegAvailable() ? null : NO_FFMPEG),
+      };
+    })
+  );
+
+  router.get("/:id/snapshot.jpg", async (req, res) => {
+    try {
+      needFfmpeg();
+      const camera = need(req.params.id);
+      // The small stream when there is one: it's only a thumbnail.
+      const picture = await snapshot(camera, Boolean(camera.subUrl));
+      res.set("Content-Type", "image/jpeg");
+      res.set("Cache-Control", "no-store");
+      res.send(picture);
+    } catch (error) {
+      res.status(ERROR_STATUS[error.code] || 502).json({ error: error.message });
+    }
+  });
+
+  const stream = (kind) => (req, res) => {
+    const camera = find(req.params.id);
+    if (!camera) return res.status(404).json({ error: "No such camera." });
+    if (!ffmpegAvailable()) return res.status(501).json({ error: NO_FFMPEG });
+    const sub = req.query.sub === "1" && Boolean(camera.subUrl);
+    return feed(camera, sub, kind).serve(req, res);
+  };
+  router.get("/:id/stream.mp4", stream("mp4"));
+  router.get("/:id/stream.mjpeg", stream("mjpeg"));
+
+  const close = () => {
+    for (const id of new Set([...feeds.keys()].map((key) => key.split("|")[0]))) forget(id);
+  };
+  return { router, close, list: () => data.cameras.map(describe) };
+}
+
+module.exports = { createCameras };

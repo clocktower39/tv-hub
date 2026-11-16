@@ -22,6 +22,7 @@ import {
   AddRounded,
   Replay10Rounded,
   TvRounded,
+  VideocamRounded,
 } from "@mui/icons-material";
 import PageHeader from "../Components/PageHeader";
 import { useScreens } from "../screens/useScreens";
@@ -33,7 +34,11 @@ import {
   DELAY_OPTIONS,
   MAX_DELAY_SECONDS,
 } from "../replay/limits";
+import CameraManager from "../cameras/CameraManager";
+import { useCameras } from "../cameras/useCameras";
+import { netCameraId, netSource } from "../cameras/api";
 import "./ScreensPage.css";
+import "../cameras/cameras.css";
 
 const PAIR_ERRORS = {
   "wrong-code": "That's not the code on this TV. Check the top-right corner.",
@@ -45,12 +50,14 @@ const PAIR_ERRORS = {
 function describe(state) {
   if (!state || !state.status) return "Starting…";
   if (state.source === "camera") return "Showing the IP camera";
-  const channel =
-    state.source === "picam" ? "Pi camera" : `Channel ${state.channel}`;
+  const fromCamera = state.source === "picam" || Boolean(netCameraId(state.source));
+  let channel = `Channel ${state.channel}`;
+  if (state.source === "picam") channel = "Pi camera";
+  else if (fromCamera) channel = state.sourceName || "Camera";
   if (state.status === "idle") return `${channel} · stopped`;
   if (state.review) return `${channel} · showing the phone's Review`;
   if (state.status !== "watching") {
-    return state.source === "picam"
+    return fromCamera
       ? `${channel} · starting`
       : `${channel} · waiting for a phone`;
   }
@@ -208,7 +215,7 @@ function RenameDialog({ open, name, onClose, onSave }) {
 }
 
 // Controls for the linked TV: channel, delay and replay.
-function ScreenControls({ screen, send, liveChannels }) {
+function ScreenControls({ screen, send, liveChannels, cameras }) {
   const state = screen.state ?? {};
   const [scrub, setScrub] = useState(null);
   const watching = state.status === "watching";
@@ -272,6 +279,21 @@ function ScreenControls({ screen, send, liveChannels }) {
               <ToggleButton value="camera">IP camera</ToggleButton>
             )}
           </ToggleButtonGroup>
+        )}
+        {cameras.length > 0 && (
+          <div className="cam-choices" role="group" aria-label="Cameras">
+            {cameras.map((camera) => (
+              <ToggleButton
+                key={camera.id}
+                value={camera.id}
+                selected={state.source === netSource(camera.id)}
+                onChange={() => send("setSource", netSource(camera.id))}
+              >
+                <VideocamRounded fontSize="small" />
+                <span>{camera.name}</span>
+              </ToggleButton>
+            ))}
+          </div>
         )}
         <p className="sc-hint">
           Numbers are phone channels; a red dot means a phone is broadcasting
@@ -409,6 +431,9 @@ function ScreensPage() {
   const { screens, connected, linkedId, linked, link, pair, isPaired, send } =
     useScreens();
   const channels = useChannels();
+  const cameraList = useCameras();
+  const cameras = cameraList.cameras ?? [];
+  const [managingCameras, setManagingCameras] = useState(false);
   const [picking, setPicking] = useState(false);
   const [renaming, setRenaming] = useState(false);
   // The TV being paired with, when the phone has no token for it yet.
@@ -493,9 +518,41 @@ function ScreensPage() {
             screen={linked}
             send={send}
             liveChannels={liveChannels}
+            cameras={cameras}
           />
         )}
+
+        {connected && (
+          <section className="sc-section" aria-labelledby="sc-cameras">
+            <h2 className="sc-heading" id="sc-cameras">
+              Cameras
+            </h2>
+            <div className="cam-manage">
+              <p className="sc-hint">
+                {cameras.length === 0
+                  ? "Show a network (RTSP) camera on any TV, with the same delay and replay."
+                  : `${cameras.length} saved. Any TV can show them.`}
+              </p>
+              <Button
+                variant="outlined"
+                startIcon={<VideocamRounded />}
+                onClick={() => setManagingCameras(true)}
+              >
+                {cameras.length === 0 ? "Add" : "Manage"}
+              </Button>
+            </div>
+          </section>
+        )}
       </main>
+
+      {managingCameras && (
+        <CameraManager
+          cameras={cameras}
+          ffmpeg={cameraList.ffmpeg}
+          onChanged={cameraList.reload}
+          onClose={() => setManagingCameras(false)}
+        />
+      )}
 
       {pairing && (
         <PairDialog
