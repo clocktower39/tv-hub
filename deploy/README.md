@@ -129,6 +129,13 @@ Then, on a phone: **Screens → Cameras → Add**.
 To show a camera, pick it on the TV's Watch screen (the source button) or from
 a phone under **Screens**.
 
+**Multi-view** puts two to four pictures side by side on one TV: phone
+channels, cameras and the Pi camera in any mix. Turn it on from the TV's
+Watch screen (**Multi-view**) or from a phone under **Screens**. It is live
+only; delay and replay come back when the TV shows one picture. Click a
+picture on the TV to show it on its own. Cameras with a second, smaller
+stream use that one in multi-view, which is lighter on the TV.
+
 Tips:
 
 - Give each camera a fixed IP address in the router, so its address doesn't

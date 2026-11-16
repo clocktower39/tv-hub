@@ -8,6 +8,8 @@
 //   PATCH  /api/cameras/:id                { name?, url?, subUrl?, username?,
 //                                          password? }
 //   DELETE /api/cameras/:id
+//                                          (those four go through
+//                                          requireAdmin, see ../admin.js)
 //   POST   /api/cameras/:id/test           what the camera sends
 //   GET    /api/cameras/:id/status
 //   GET    /api/cameras/:id/snapshot.jpg   a still picture
@@ -79,7 +81,7 @@ const hostOf = (camera) => {
   }
 };
 
-// passthrough until an admin PIN guards the management routes.
+// Used when no admin PIN middleware is passed in.
 const open = (req, res, next) => next();
 
 function createCameras({ io, requireAdmin = open }) {
@@ -390,7 +392,22 @@ function createCameras({ io, requireAdmin = open }) {
   const close = () => {
     for (const id of new Set([...feeds.keys()].map((key) => key.split("|")[0]))) forget(id);
   };
-  return { router, close, list: () => data.cameras.map(describe) };
+  // For the System status page: each camera and whether it's being watched.
+  // Never contacts a camera.
+  const overview = () =>
+    data.cameras.map((camera) => {
+      const running = [...feeds]
+        .filter(([key]) => key.startsWith(`${camera.id}|`))
+        .map(([, entry]) => entry.status());
+      return {
+        ...describe(camera),
+        running: running.some((status) => status.running),
+        viewers: running.reduce((sum, status) => sum + (status.viewers || 0), 0),
+        error: running.find((status) => status.error)?.error ?? null,
+      };
+    });
+
+  return { router, close, overview };
 }
 
 module.exports = { createCameras };

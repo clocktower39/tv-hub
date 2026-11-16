@@ -65,7 +65,7 @@ async function handleKey(req, res) {
 //
 // Optional. Without a PIN requireAdmin lets everything through; with one,
 // routes that change the setup need the token a phone gets for the PIN.
-const { createAdmin } = require("./admin");
+const { createAdmin, clientAddress } = require("./admin");
 const { router: adminRouter, requireAdmin } = createAdmin();
 app.use("/api/admin", adminRouter);
 
@@ -120,7 +120,7 @@ app.get("/api/picam/stream.mjpeg", (req, res) => piCamera.serve(req, res));
 
 // --- Network (RTSP) cameras (see cameras/index.js) -------------------------
 
-const cameras = createCameras({ io });
+const cameras = createCameras({ io, requireAdmin });
 app.use("/api/cameras", cameras.router);
 
 // The camera is a child process; don't leave it holding the camera.
@@ -354,7 +354,13 @@ io.on("connection", (socket) => {
   socket.on("screen:pair", ({ screenId, code } = {}) => {
     const screen = screens.get(screenId);
     if (!screen || typeof code !== "string") return;
-    if (!allowPairAttempt(socket.handshake.address, screenId)) {
+    // Behind the app's own proxy every phone arrives from this machine; the
+    // proxy passes the phone's address on.
+    const phone = clientAddress({
+      socket: { remoteAddress: socket.handshake.address },
+      headers: socket.handshake.headers,
+    });
+    if (!allowPairAttempt(phone, screenId)) {
       socket.emit("screen:reply", { type: "pair", ok: false, reason: "locked", screenId });
       return;
     }
@@ -463,6 +469,7 @@ app.get(
     channels: channelState,
     screens: screenList,
     tvs: tvHub.overview,
+    cameras: cameras.overview,
   })
 );
 

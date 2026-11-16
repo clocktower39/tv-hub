@@ -248,4 +248,4 @@ function createAdmin({ dataDir = DATA_DIR } = {}) {
   return { router, requireAdmin, pinSet };
 }
 
-module.exports = { createAdmin };
+module.exports = { createAdmin, clientAddress };

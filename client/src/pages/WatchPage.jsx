@@ -15,6 +15,7 @@ import {
   Forward10Rounded,
   FullscreenRounded,
   FullscreenExitRounded,
+  GridViewRounded,
   LinkedCameraRounded,
   LiveTvRounded,
   PauseRounded,
@@ -48,6 +49,14 @@ import {
 import { startNetCameraStream } from "../cameras/netCameraStream";
 import { useCameras } from "../cameras/useCameras";
 import { netCameraId, netSource } from "../cameras/api";
+import MultiView from "../watch/MultiView";
+import {
+  MAX_TILES,
+  channelSource,
+  cleanTiles,
+  sourceChannel,
+  sourceLabel,
+} from "../watch/sources";
 import { formatDelay, formatTime } from "../lib/format";
 import {
   BUFFER_OPTIONS,
@@ -126,6 +135,15 @@ function readSource() {
   }
 }
 
+// Multi-view: the sources shown side by side (fewer than two = off).
+function readTiles() {
+  try {
+    return cleanTiles(JSON.parse(localStorage.getItem("watch.tiles") || "[]"));
+  } catch {
+    return [];
+  }
+}
+
 function readChannel() {
   try {
     const saved = localStorage.getItem("watch.channel");
@@ -150,6 +168,8 @@ function WatchPage() {
   const netCamera = cameras?.find((camera) => camera.id === netId) ?? null;
   // The server's reason a network camera has no picture.
   const [cameraError, setCameraError] = useState(null);
+  const [tiles, setTilesState] = useState(readTiles);
+  const multiActive = tiles.length >= 2;
   const channels = useChannels();
   const [cameraState, setCameraState] = useState("loading"); // loaded | error
   const [status, setStatus] = useState("idle");
@@ -346,12 +366,13 @@ function WatchPage() {
   // Re-runs on a channel change too (a new channel is a new broadcast), but a
   // TV someone stopped stays stopped until they start it again.
   // Switching to or from a camera restarts it the same way.
+  // Multi-view has its own players, so the main one rests meanwhile.
   const streamSource = isStreamCam ? sourceSetting : "phone";
   useEffect(() => {
-    if (!stoppedRef.current) startWatching();
+    if (!stoppedRef.current && !multiActive) startWatching();
     return teardown;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [socketURL, channel, streamSource]);
+  }, [socketURL, channel, streamSource, multiActive]);
 
   // Whether this TV Hub has a Pi camera (for the source menu), and its error
   // message when it won't start. Checked once otherwise; while it's the
@@ -403,7 +424,10 @@ function WatchPage() {
   // phone controls that).
   const showingReview = phoneReview && !isCamera;
   const hasReplay =
-    Boolean(replay.recorder && replay.tick) && !isCamera && !showingReview;
+    Boolean(replay.recorder && replay.tick) &&
+    !isCamera &&
+    !showingReview &&
+    !multiActive;
 
   // Keep the review out of the replay buffer.
   useEffect(() => {
@@ -435,6 +459,46 @@ function WatchPage() {
       localStorage.setItem("watch.source", next);
     } catch {
       // The choice just will not persist.
+    }
+  };
+
+  // Everything multi-view can show right now.
+  const tileChoices = [
+    ...CHANNELS.map(channelSource),
+    ...(picam?.available ? ["picam"] : []),
+    ...(cameras ?? []).map((camera) => netSource(camera.id)),
+  ];
+
+  const setTiles = (next) => {
+    const cleaned = cleanTiles(next);
+    // Delay and replay belong to the single view's source.
+    if (cleaned.length >= 2 && !multiActive) {
+      endSession();
+      setPhoneReview(false);
+      stoppedRef.current = false;
+    }
+    setTilesState(cleaned);
+    try {
+      localStorage.setItem("watch.tiles", JSON.stringify(cleaned));
+    } catch {
+      // The choice just will not persist.
+    }
+  };
+
+  const toggleTile = (key) => {
+    if (tiles.includes(key)) setTiles(tiles.filter((entry) => entry !== key));
+    else if (tiles.length < MAX_TILES) setTiles([...tiles, key]);
+  };
+
+  // Leaves multi-view to show one of its tiles on its own.
+  const showSingle = (key) => {
+    setTiles([]);
+    const tileChannel = sourceChannel(key);
+    if (tileChannel) {
+      if (sourceSetting !== "phone") chooseSource("phone");
+      chooseChannel(tileChannel);
+    } else if (key) {
+      chooseSource(key);
     }
   };
 
@@ -508,7 +572,8 @@ function WatchPage() {
   // --- Remote control from a phone (Screens page) ------------------------
   const screenState = {
     channel,
-    status,
+    status: multiActive ? "watching" : status,
+    tiles,
     source: isCamera ? "camera" : isStreamCam ? sourceSetting : "phone",
     // For the phone's picker; the name too, in case this TV shows a camera
     // the phone hasn't loaded yet.
@@ -533,6 +598,7 @@ function WatchPage() {
     switch (type) {
       case "setChannel":
         if (!isChannel(String(value))) break;
+        if (multiActive) setTiles([]);
         // Picking a channel means showing that broadcast, not a camera.
         if (sourceSetting !== "phone") chooseSource("phone");
         chooseChannel(String(value));
@@ -544,8 +610,13 @@ function WatchPage() {
           (value === "picam" && picam?.available) ||
           cameras?.some((camera) => camera.id === netCameraId(value))
         ) {
+          if (multiActive) setTiles([]);
           chooseSource(value);
         }
+        break;
+      case "setTiles":
+        // Only what this TV can actually show.
+        setTiles(cleanTiles(value).filter((key) => tileChoices.includes(key)));
         break;
       case "setDelay": {
         const seconds = Math.round(Number(value));
@@ -602,7 +673,8 @@ function WatchPage() {
   else if (isReplay && delayActive) pill = `DELAY ${formatDelay(delaySetting)}`;
   else if (isReplay) pill = `REPLAY −${formatTime(behind)}`;
   else pill = PILL_LABELS[status] ?? status;
-  if (isPiCam) pill = `PI CAMERA · ${pill}`;
+  if (multiActive) pill = "MULTI-VIEW · LIVE";
+  else if (isPiCam) pill = `PI CAMERA · ${pill}`;
   else if (isNetCam) pill = `${(netCamera?.name ?? "Camera").toUpperCase()} · ${pill}`;
   else if (!isCamera) pill = `CH ${channel} · ${pill}`;
 
@@ -638,15 +710,17 @@ function WatchPage() {
     message = `Pi camera: ${picam.error}`;
   }
 
-  const sourceReady = isCamera ? cameraState === "loaded" : isLive;
+  if (multiActive) message = null;
+
+  const sourceReady = multiActive || (isCamera ? cameraState === "loaded" : isLive);
   const showControls =
     controlsVisible || Boolean(menu) || (!isCamera && paused) || !sourceReady;
   // In live mode the pill fades with the controls; any other state stays
   // on screen so nobody mistakes a replay for live.
   const pillVisible = showControls || (isReplay && !isCamera) || showingReview;
   // The phone's Review screen arrives as the live picture.
-  const showLive = !isCamera && (showingReview || !isReplay);
-  const showReplay = !isCamera && !showingReview && isReplay;
+  const showLive = !multiActive && !isCamera && (showingReview || !isReplay);
+  const showReplay = !multiActive && !isCamera && !showingReview && isReplay;
 
   return (
     <div
@@ -671,7 +745,10 @@ function WatchPage() {
         playsInline
         onDoubleClick={toggleFullscreen}
       />
-      {isCamera && (
+      {multiActive && (
+        <MultiView tiles={tiles} cameras={cameras} onPick={showSingle} />
+      )}
+      {isCamera && !multiActive && (
         <img
           key={cameraURL}
           className={`watch-video${
@@ -781,7 +858,17 @@ function WatchPage() {
 
           <div className="watch-spacer" />
 
-          {!isCamera && !isStreamCam && (
+          {tileChoices.length >= 2 && (
+            <Button
+              className="watch-text-button"
+              startIcon={<GridViewRounded />}
+              onClick={openMenu("tiles")}
+              aria-haspopup="menu"
+            >
+              {multiActive ? `Multi-view (${tiles.length})` : "Multi-view"}
+            </Button>
+          )}
+          {!multiActive && !isCamera && !isStreamCam && (
             <Button
               className="watch-text-button"
               startIcon={<LiveTvRounded />}
@@ -791,7 +878,7 @@ function WatchPage() {
               {channelLabel(channel)}
             </Button>
           )}
-          {(cameraURL || picam?.available || isStreamCam || cameras?.length > 0) && (
+          {!multiActive && (cameraURL || picam?.available || isStreamCam || cameras?.length > 0) && (
             <Button
               className="watch-text-button"
               startIcon={<LinkedCameraRounded />}
@@ -807,7 +894,7 @@ function WatchPage() {
                     : "Phone"}
             </Button>
           )}
-          {replay.supported && !isCamera && (
+          {replay.supported && !isCamera && !multiActive && (
             <>
               <Button
                 className="watch-text-button"
@@ -841,7 +928,7 @@ function WatchPage() {
             </IconButton>
           </Tooltip>
 
-          {status === "idle" ? (
+          {multiActive ? null : status === "idle" ? (
             <Tooltip title="Start watching">
               <IconButton onClick={startWatching} aria-label="Start watching">
                 <PlayCircleOutlineRounded />
@@ -897,6 +984,38 @@ function WatchPage() {
             {camera.name}
           </MenuItem>
         ))}
+      </Menu>
+
+      <Menu
+        container={menuContainer}
+        anchorEl={menu?.anchor}
+        open={menu?.type === "tiles"}
+        onClose={closeMenu}
+      >
+        <ListSubheader>Show side by side (2 to {MAX_TILES}, live only)</ListSubheader>
+        {tileChoices.map((key) => (
+          <MenuItem
+            key={key}
+            disabled={!tiles.includes(key) && tiles.length >= MAX_TILES}
+            onClick={() => toggleTile(key)}
+          >
+            <span className="watch-menu-check">
+              {tiles.includes(key) && <CheckRounded fontSize="small" />}
+            </span>
+            {sourceLabel(key, cameras)}
+          </MenuItem>
+        ))}
+        {tiles.length > 0 && (
+          <MenuItem
+            onClick={() => {
+              closeMenu();
+              setTiles([]);
+            }}
+          >
+            <span className="watch-menu-check" />
+            Back to one picture
+          </MenuItem>
+        )}
       </Menu>
 
       <Menu

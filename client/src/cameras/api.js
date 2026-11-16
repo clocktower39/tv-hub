@@ -1,6 +1,10 @@
-// Calls to /api/cameras (see server/cameras/index.js).
+// Calls to /api/cameras (see server/cameras/index.js). They go through
+// adminFetch, which asks for the admin PIN when one is set and the call
+// changes the setup.
+import { adminFetch } from "../admin/adminStore";
+
 export async function camerasApi(apiBase, path = "", { method = "GET", body } = {}) {
-  const response = await fetch(`${apiBase}/api/cameras${path}`, {
+  const response = await adminFetch(`${apiBase}/api/cameras${path}`, {
     method,
     cache: "no-store",
     headers: body ? { "Content-Type": "application/json" } : undefined,

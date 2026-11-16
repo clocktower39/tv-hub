@@ -81,6 +81,7 @@ function screenSummary({ name, state = {} }) {
     name,
     status: text(state.status),
     source: text(state.source),
+    sourceName: text(state.sourceName),
     channel: number(state.channel) ?? text(state.channel),
     mode: text(state.mode),
     review: Boolean(state.review),
@@ -95,7 +96,7 @@ function screenSummary({ name, state = {} }) {
 //   channels()  [{ id, live, review, watchers }]
 //   screens()   [{ id, name, state }]
 //   tvs()       saved smart TVs with their last known status
-function createHealth({ dataDir, cecMode, piCamera, channels, screens, tvs }) {
+function createHealth({ dataDir, cecMode, piCamera, channels, screens, tvs, cameras = () => [] }) {
   const startedAt = Date.now();
   let commit = null;
   run("git", ["-C", __dirname, "rev-parse", "--short", "HEAD"])
@@ -134,6 +135,7 @@ function createHealth({ dataDir, cecMode, piCamera, channels, screens, tvs }) {
       channels: channels(),
       screens: screens().map(screenSummary),
       tvs: tvs(),
+      cameras: cameras(),
     };
   }
 

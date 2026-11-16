@@ -22,10 +22,10 @@ function closeUpstreamWithClient(proxyServer) {
 }
 
 // xfwd adds the phone's address as X-Forwarded-For, so the server can count
-// wrong admin PINs per phone instead of seeing every request come from here.
+// wrong admin PINs and screen pairing codes per phone instead of seeing every request come from here.
 const proxy = {
   "/api": { target, changeOrigin: true, xfwd: true, configure: closeUpstreamWithClient },
-  "/socket.io": { target, changeOrigin: true, ws: true },
+  "/socket.io": { target, changeOrigin: true, ws: true, xfwd: true },
 };
 
 // https://vite.dev/config/

@@ -1,0 +1,87 @@
+/* Multi-view on the Watch page: 2 side by side, 3-4 as a 2 x 2 grid. */
+
+.mv-grid {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  gap: 3px;
+  background: #000;
+}
+
+.mv-grid--2 {
+  grid-template-columns: 1fr 1fr;
+}
+
+.mv-grid--3,
+.mv-grid--4 {
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+}
+
+/* A tall screen (a phone held upright) stacks two instead. */
+@media (orientation: portrait) {
+  .mv-grid--2 {
+    grid-template-columns: 1fr;
+    grid-template-rows: 1fr 1fr;
+  }
+}
+
+.mv-tile {
+  position: relative;
+  overflow: hidden;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: #0b0b0b;
+  color: var(--tvh-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.mv-tile:focus-visible {
+  outline: 3px solid var(--tvh-accent);
+  outline-offset: -3px;
+}
+
+.mv-tile__video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.mv-tile__video--hidden {
+  visibility: hidden;
+}
+
+.mv-tile__message {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 16px;
+  color: var(--tvh-text-muted);
+  font-size: clamp(0.85rem, 1.6vw, 1.3rem);
+  font-weight: 600;
+  text-align: center;
+}
+
+.mv-tile__label {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  padding: 3px 10px;
+  border: 1px solid var(--tvh-border);
+  border-radius: 999px;
+  background: rgba(28, 27, 26, 0.7);
+  font-size: clamp(0.75rem, 1vw, 1rem);
+  font-weight: 700;
+}
+
+.mv-tile__label--live::before {
+  content: "● ";
+  color: var(--tvh-live);
+}

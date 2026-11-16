@@ -37,6 +37,7 @@ import {
 import CameraManager from "../cameras/CameraManager";
 import { useCameras } from "../cameras/useCameras";
 import { netCameraId, netSource } from "../cameras/api";
+import { MAX_TILES, channelSource, sourceLabel } from "../watch/sources";
 import "./ScreensPage.css";
 import "../cameras/cameras.css";
 
@@ -49,6 +50,7 @@ const PAIR_ERRORS = {
 // One line saying what the TV is showing right now.
 function describe(state) {
   if (!state || !state.status) return "Starting…";
+  if (state.tiles?.length >= 2) return `Multi-view · ${state.tiles.length} pictures, live`;
   if (state.source === "camera") return "Showing the IP camera";
   const fromCamera = state.source === "picam" || Boolean(netCameraId(state.source));
   let channel = `Channel ${state.channel}`;
@@ -219,7 +221,21 @@ function ScreenControls({ screen, send, liveChannels, cameras }) {
   const state = screen.state ?? {};
   const [scrub, setScrub] = useState(null);
   const watching = state.status === "watching";
-  const canReplay = state.source !== "camera" && state.supported !== false;
+  const tiles = state.tiles ?? [];
+  const multi = tiles.length >= 2;
+  const canReplay =
+    state.source !== "camera" && state.supported !== false && !multi;
+  // Everything the TV could put in a multi-view tile.
+  const tileChoices = [
+    ...CHANNELS.map(channelSource),
+    ...(state.picamAvailable ? ["picam"] : []),
+    ...cameras.map((camera) => netSource(camera.id)),
+  ];
+  const toggleTile = (key) =>
+    send(
+      "setTiles",
+      tiles.includes(key) ? tiles.filter((entry) => entry !== key) : [...tiles, key]
+    );
   const delay = state.delaySetting ?? 0;
   const replaying = state.mode === "replay";
 
@@ -247,7 +263,7 @@ function ScreenControls({ screen, send, liveChannels, cameras }) {
           exclusive
           fullWidth
           value={
-            state.source && state.source !== "phone"
+            multi || (state.source && state.source !== "phone")
               ? null
               : state.channel ?? null
           }
@@ -269,7 +285,7 @@ function ScreenControls({ screen, send, liveChannels, cameras }) {
           <ToggleButtonGroup
             exclusive
             fullWidth
-            value={state.source === "phone" ? null : state.source ?? null}
+            value={multi || state.source === "phone" ? null : state.source ?? null}
             onChange={(_, next) => next && send("setSource", next)}
           >
             {state.picamAvailable && (
@@ -286,7 +302,7 @@ function ScreenControls({ screen, send, liveChannels, cameras }) {
               <ToggleButton
                 key={camera.id}
                 value={camera.id}
-                selected={state.source === netSource(camera.id)}
+                selected={!multi && state.source === netSource(camera.id)}
                 onChange={() => send("setSource", netSource(camera.id))}
               >
                 <VideocamRounded fontSize="small" />
@@ -300,6 +316,38 @@ function ScreenControls({ screen, send, liveChannels, cameras }) {
           on it.
         </p>
       </section>
+
+      {tileChoices.length >= 2 && (
+        <section className="sc-section" aria-labelledby="sc-multi">
+          <h2 className="sc-heading" id="sc-multi">
+            Multi-view{" "}
+            <span className="sc-heading__value">
+              {multi ? `${tiles.length} pictures` : "Off"}
+            </span>
+          </h2>
+          <div className="cam-choices" role="group" aria-label="Pictures to show side by side">
+            {tileChoices.map((key) => (
+              <ToggleButton
+                key={key}
+                value={key}
+                selected={tiles.includes(key)}
+                disabled={!tiles.includes(key) && tiles.length >= MAX_TILES}
+                onChange={() => toggleTile(key)}
+              >
+                <span>{sourceLabel(key, cameras)}</span>
+              </ToggleButton>
+            ))}
+          </div>
+          <p className="sc-hint">
+            {multi
+              ? "Live only. Delay and replay come back with one picture."
+              : `Pick 2 to ${MAX_TILES} to show them side by side on the TV.`}
+          </p>
+          {tiles.length > 0 && (
+            <Button onClick={() => send("setTiles", [])}>Back to one picture</Button>
+          )}
+        </section>
+      )}
 
       {canReplay && (
         <section className="sc-section" aria-labelledby="sc-delay">

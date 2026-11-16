@@ -156,6 +156,7 @@ function screenRow(screen) {
   let showing = `Channel ${screen.channel ?? "?"}`;
   if (screen.source === "picam") showing = "Pi camera";
   if (screen.source === "camera") showing = "IP camera";
+  if (screen.source?.startsWith("net:")) showing = screen.sourceName || "Camera";
   if (screen.status === "idle") return { ...row, value: "Stopped", hint: showing, tone: "muted" };
   if (screen.status !== "watching") {
     return { ...row, value: "Waiting", hint: `${showing} · no picture yet`, tone: "warn" };
@@ -165,6 +166,20 @@ function screenRow(screen) {
   else if (screen.delayActive && screen.delaySetting) detail = `${Math.round(screen.delaySetting)} s behind live`;
   else if (screen.mode === "replay") detail = "replay";
   return { ...row, value: "Showing", hint: `${showing} · ${detail}`, tone: "ok" };
+}
+
+function cameraRow(camera) {
+  const row = { label: camera.name, hint: camera.host };
+  if (camera.error) return { ...row, value: "Problem", hint: camera.error, tone: "bad" };
+  if (camera.running) {
+    return {
+      ...row,
+      value: "Streaming",
+      hint: `${camera.host} · ${plural(camera.viewers, "screen")} watching`,
+      tone: "ok",
+    };
+  }
+  return { ...row, value: "Idle", hint: `${camera.host} · starts when a TV shows it`, tone: "muted" };
 }
 
 function tvRow(tv, now) {
@@ -200,6 +215,11 @@ export function describeHealth(data) {
       title: "Screens",
       rows: data.screens.map(screenRow),
       empty: "No TV has the Watch page open.",
+    },
+    {
+      title: "Cameras",
+      rows: (data.cameras ?? []).map(cameraRow),
+      empty: "No network cameras added. Add one from the Screens tab.",
     },
     {
       title: "Smart TVs",
