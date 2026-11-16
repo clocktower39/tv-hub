@@ -10,6 +10,7 @@ const CecController = require("cec-controller");
 const { PiCamera } = require("./piCamera");
 const { createTvHub } = require("./tv");
 const { createCameras } = require("./cameras");
+const { createClips } = require("./clips");
 const { DATA_DIR } = require("./tv/store");
 
 const PORT = process.env.PORT || 8000;
@@ -118,9 +119,14 @@ if (piCamera.available) {
 app.get("/api/picam/status", (req, res) => res.json(piCamera.status()));
 app.get("/api/picam/stream.mjpeg", (req, res) => piCamera.serve(req, res));
 
+// --- Clip library (see clips/index.js) -------------------------------------
+
+const clips = createClips({ io, requireAdmin });
+app.use("/api/clips", clips.router);
+
 // --- Network (RTSP) cameras (see cameras/index.js) -------------------------
 
-const cameras = createCameras({ io, requireAdmin });
+const cameras = createCameras({ io, requireAdmin, clips });
 app.use("/api/cameras", cameras.router);
 
 // The camera is a child process; don't leave it holding the camera.
@@ -128,6 +134,7 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGUSR2"]) {
   process.on(signal, () => {
     piCamera.stopNow();
     cameras.close();
+    clips.close();
     tvHub.close();
     process.exit(0);
   });
@@ -490,6 +497,7 @@ app.get(
     screens: screenList,
     tvs: tvHub.overview,
     cameras: cameras.overview,
+    clips: clips.overview,
   })
 );
 

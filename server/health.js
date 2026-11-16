@@ -96,7 +96,18 @@ function screenSummary({ name, state = {} }) {
 //   channels()  [{ id, live, review, watchers }]
 //   screens()   [{ id, name, state }]
 //   tvs()       saved smart TVs with their last known status
-function createHealth({ dataDir, cecMode, piCamera, channels, screens, tvs, cameras = () => [] }) {
+//   cameras()   saved network cameras, what's watching and recording them
+//   clips()     { count, usedBytes, maxBytes } of the clip library
+function createHealth({
+  dataDir,
+  cecMode,
+  piCamera,
+  channels,
+  screens,
+  tvs,
+  cameras = () => [],
+  clips = () => null,
+}) {
   const startedAt = Date.now();
   let commit = null;
   run("git", ["-C", __dirname, "rev-parse", "--short", "HEAD"])
@@ -136,6 +147,7 @@ function createHealth({ dataDir, cecMode, piCamera, channels, screens, tvs, came
       screens: screens().map(screenSummary),
       tvs: tvs(),
       cameras: cameras(),
+      clips: clips(),
     };
   }
 

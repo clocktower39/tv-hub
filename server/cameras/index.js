@@ -12,6 +12,11 @@
 //                                          requireAdmin, see ../admin.js)
 //   POST   /api/cameras/:id/test           what the camera sends
 //   GET    /api/cameras/:id/status
+//   POST   /api/cameras/:id/clip           { seconds }: saves the last 5 to
+//                                          300 s as a clip (needs the
+//                                          camera's `record` switch on, set
+//                                          with PATCH { record }; see
+//                                          recorder.js and ../clips)
 //   GET    /api/cameras/:id/snapshot.jpg   a still picture
 //   GET    /api/cameras/:id/stream.mp4     live, as sent by the camera
 //   GET    /api/cameras/:id/stream.mjpeg   live, re-encoded to JPEG (for
@@ -26,6 +31,8 @@ const express = require("express");
 const store = require("./store");
 const onvif = require("./onvif");
 const { CameraFeed } = require("./feed");
+const { createRecorders } = require("./recorder");
+const { DATA_DIR } = require("../tv/store");
 const { PiCamera } = require("../piCamera");
 const { createPtz } = require("./ptz");
 const {
@@ -44,7 +51,18 @@ const SNAPSHOT_TTL_MS = 15_000;
 const NO_FFMPEG = "ffmpeg isn't installed on the Pi (sudo apt install -y ffmpeg).";
 
 const fail = (code, message) => Object.assign(new Error(message), { code });
-const ERROR_STATUS = { BAD_REQUEST: 400, DENIED: 403, NOT_FOUND: 404, NO_FFMPEG: 501 };
+const ERROR_STATUS = {
+  BAD_REQUEST: 400,
+  DENIED: 403,
+  NOT_FOUND: 404,
+  NO_FFMPEG: 501,
+  // Saving a clip (recorder.js and ../clips).
+  NOT_RECORDING: 409,
+  NOT_ENOUGH: 409,
+  BUSY: 429,
+  TOO_BIG: 413,
+  DISK_FULL: 507,
+};
 const cleanText = (value, max = 40) =>
   typeof value === "string" ? value.replace(/[\u0000-\u001f]/g, "").trim().slice(0, max) : "";
 
@@ -86,7 +104,8 @@ const hostOf = (camera) => {
 // Used when no admin PIN middleware is passed in.
 const open = (req, res, next) => next();
 
-function createCameras({ io, requireAdmin = open }) {
+// `clips` is the clip library (../clips), where camera clips are saved.
+function createCameras({ io, requireAdmin = open, clips = null, dataDir = DATA_DIR }) {
   const data = store.load();
   const feeds = new Map(); // `${id}|${sub}|${kind}` -> CameraFeed | PiCamera
   const snapshots = new Map(); // `${id}|${sub}` -> { at, promise }
@@ -109,7 +128,13 @@ function createCameras({ io, requireAdmin = open }) {
     hasSub: Boolean(camera.subUrl),
     // Can it be moved: true, false, or null while nobody has asked it.
     ptz: ptz.can(camera),
+    // Kept on the Pi's disk all the time (see recorder.js).
+    recording: Boolean(camera.record),
+    recordMinutes: Math.round(recorders.keepSeconds / 60),
   });
+
+  const recorders = createRecorders({ find, dataDir, addClip: clips?.addFile });
+  recorders.startAll(data.cameras);
 
   function feed(camera, sub, kind) {
     const key = `${camera.id}|${sub ? 1 : 0}|${kind}`;
@@ -333,6 +358,10 @@ function createCameras({ io, requireAdmin = open }) {
       }
       const name = cleanText(body.name);
       if (name) next.name = name;
+      if (typeof body.record === "boolean") {
+        if (body.record) needFfmpeg();
+        next.record = body.record;
+      }
       const streamChanged = ["url", "subUrl", "username", "password"].some(
         (key) => key in next && next[key] !== camera[key]
       );
@@ -340,6 +369,10 @@ function createCameras({ io, requireAdmin = open }) {
       Object.assign(camera, next);
       if (streamChanged) forget(camera.id);
       if (streamChanged) ptz.reset(camera, { address: addressChanged });
+      // What was recorded is of the old stream; then start or stop
+      // recording to match the switch.
+      if (streamChanged) recorders.forget(camera.id);
+      recorders.sync(camera.id);
       await persist();
       changed();
       return describe(camera);
@@ -354,6 +387,7 @@ function createCameras({ io, requireAdmin = open }) {
       data.cameras.splice(data.cameras.indexOf(camera), 1);
       forget(camera.id);
       ptz.reset(camera);
+      recorders.forget(camera.id);
       await persist();
       changed();
     })
@@ -369,7 +403,7 @@ function createCameras({ io, requireAdmin = open }) {
 
   router.get(
     "/:id/status",
-    handle((req) => {
+    handle(async (req) => {
       const camera = need(req.params.id);
       const sub = req.query.sub === "1" ? 1 : 0;
       const direct = feeds.get(`${camera.id}|${sub}|mp4`);
@@ -379,8 +413,20 @@ function createCameras({ io, requireAdmin = open }) {
         ffmpeg: ffmpegAvailable(),
         direct: direct ? direct.status() : null,
         jpeg: jpeg ? jpeg.status() : null,
+        // null unless the camera is recorded: { running, live, seconds,
+        // bytes, keepSeconds, error }.
+        recorder: await recorders.freshStatus(camera.id),
         error: direct?.error || jpeg?.error || (ffmpegAvailable() ? null : NO_FFMPEG),
       };
+    })
+  );
+
+  // Open, like watching: anyone at practice may save what just happened.
+  router.post(
+    "/:id/clip",
+    handle((req) => {
+      needFfmpeg();
+      return recorders.clip(need(req.params.id), Number(req.body?.seconds));
     })
   );
 
@@ -413,6 +459,8 @@ function createCameras({ io, requireAdmin = open }) {
   const close = () => {
     ptz.close();
     for (const id of new Set([...feeds.keys()].map((key) => key.split("|")[0]))) forget(id);
+    // Stops the recorders; what they recorded stays for the next start.
+    recorders.close();
   };
   // For the System status page: each camera and whether it's being watched.
   // Never contacts a camera.
@@ -426,6 +474,7 @@ function createCameras({ io, requireAdmin = open }) {
         running: running.some((status) => status.running),
         viewers: running.reduce((sum, status) => sum + (status.viewers || 0), 0),
         error: running.find((status) => status.error)?.error ?? null,
+        recorder: recorders.status(camera.id),
       };
     });
 
