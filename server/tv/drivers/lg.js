@@ -48,6 +48,11 @@ const REQUESTS = {
   "setup-menu": ["ssap://system.launcher/launch", { id: "com.palm.app.settings" }],
 };
 
+const TEXT_KEYS = {
+  backspace: ["ssap://com.webos.service.ime/deleteCharacters", { count: 1 }],
+  enter: ["ssap://com.webos.service.ime/sendEnterKey"],
+};
+
 const insecure = new https.Agent({ rejectUnauthorized: false });
 
 class LgTV {
@@ -335,6 +340,27 @@ class LgTV {
 
   async launch(appId) {
     await this.request("ssap://system.launcher/launch", { id: appId });
+  }
+
+  // Goes into whichever text box has the TV's keyboard open. (request()
+  // refuses with NOT_PAIRED before connecting, so this never pops the
+  // TV's pairing prompt.)
+  async text(string) {
+    await this.request("ssap://com.webos.service.ime/insertText", { text: string, replace: 0 });
+  }
+
+  get textKeys() {
+    return Object.keys(TEXT_KEYS);
+  }
+
+  async textKey(name) {
+    if (!TEXT_KEYS[name]) throw new Error("No such key.");
+    await this.request(...TEXT_KEYS[name]);
+  }
+
+  // Opens the page in the TV's web browser.
+  async openUrl(url) {
+    await this.request("ssap://system.launcher/open", { target: url });
   }
 
   close() {

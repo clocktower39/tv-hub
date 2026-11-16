@@ -395,6 +395,33 @@ class SamsungTV {
     return undefined;
   }
 
+  // Fills the text box whose on-screen keyboard is open on the TV; without
+  // an open keyboard the TV ignores it.
+  async text(string) {
+    this.requirePairing(); // connecting unpaired would pop the TV's prompt
+    const socket = await this.connect();
+    socket.send(
+      JSON.stringify({
+        method: "ms.remote.control",
+        params: {
+          Cmd: Buffer.from(string, "utf8").toString("base64"),
+          DataOfCmd: "base64",
+          TypeOfRemote: "SendInputString",
+        },
+      })
+    );
+  }
+
+  // Opens the page in the TV's Internet app.
+  async openUrl(url) {
+    this.requirePairing();
+    await this.request("ed.apps.launch", {
+      appId: "org.tizen.browser",
+      action_type: "NATIVE_LAUNCH",
+      metaTag: url,
+    });
+  }
+
   async launchOverHttp(appId) {
     const response = await http(
       `http://${this.tv.host}:8001/api/v2/applications/${encodeURIComponent(appId)}`,

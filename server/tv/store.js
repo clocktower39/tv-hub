@@ -1,4 +1,5 @@
-// Saved TVs (address, pairing token, custom buttons) in server/data/tvs.json,
+// Saved TVs (address, pairing token, custom buttons, schedules) in
+// server/data/tvs.json,
 // so every phone sees the same TVs and buttons and pairings survive restarts.
 const fs = require("fs");
 const path = require("path");
@@ -12,10 +13,11 @@ function load() {
     return {
       tvs: Array.isArray(data.tvs) ? data.tvs : [],
       buttons: data.buttons && typeof data.buttons === "object" ? data.buttons : {},
+      schedules: Array.isArray(data.schedules) ? data.schedules : [],
     };
   } catch (error) {
     if (error.code !== "ENOENT") console.warn(`TVs: couldn't read ${FILE}:`, error.message);
-    return { tvs: [], buttons: {} };
+    return { tvs: [], buttons: {}, schedules: [] };
   }
 }
 

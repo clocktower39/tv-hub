@@ -79,6 +79,13 @@ function prettyName(pkg) {
   return part.charAt(0).toUpperCase() + part.slice(1);
 }
 
+const TEXT_KEYS = { backspace: "KEYCODE_DEL", enter: "KEYCODE_ENTER" };
+
+// adb hands the command to the TV's shell, so anything typed by a person
+// goes inside single quotes, where the shell treats every character as
+// plain text. A single quote itself is closed, escaped and reopened.
+const shellQuote = (text) => `'${text.replace(/'/g, "'\\''")}'`;
+
 function adb(args, timeout = 8000) {
   return new Promise((resolve, reject) => {
     execFile(ADB, args, { timeout }, (error, stdout, stderr) => {
@@ -234,6 +241,54 @@ class AndroidTV {
     if (/No activities found|aborted/i.test(out)) throw new Error("The TV couldn't open that app.");
   }
 
+  // Sending anything connects, and connecting to a TV that hasn't allowed
+  // us pops its "Allow debugging?" prompt.
+  requirePairing() {
+    if (!this.tv.auth?.allowed) {
+      throw Object.assign(new Error("Pair this TV first (Pair, then allow on the TV)."), {
+        code: "NOT_PAIRED",
+      });
+    }
+  }
+
+  // `input text` only knows the keys of a US keyboard, and it reads "%s"
+  // as a space. So: plain ASCII only, spaces sent as %s, and a typed "%"
+  // followed by "s" split over two commands so it stays "%s".
+  async text(string) {
+    this.requirePairing();
+    if (!/^[\x20-\x7e]*$/.test(string)) {
+      throw Object.assign(
+        new Error("This TV can only type plain letters, numbers and symbols (no accents or emoji)."),
+        { code: "UNSUPPORTED" }
+      );
+    }
+    for (const piece of string.split(/(?<=%)(?=s)/)) {
+      if (piece) await this.shell(`input text ${shellQuote(piece.replace(/ /g, "%s"))}`);
+    }
+  }
+
+  get textKeys() {
+    return Object.keys(TEXT_KEYS);
+  }
+
+  async textKey(name) {
+    if (!TEXT_KEYS[name]) throw new Error("No such key.");
+    this.requirePairing();
+    await this.shell(`input keyevent ${TEXT_KEYS[name]}`);
+  }
+
+  // Opens the page in whichever app the TV uses for web links (it needs a
+  // browser installed; many Android TVs come without one).
+  async openUrl(url) {
+    this.requirePairing();
+    const out = await this.shell(
+      `am start -a android.intent.action.VIEW -d ${shellQuote(url)}`
+    );
+    if (/^Error|unable to resolve intent/im.test(out)) {
+      throw new Error("The TV has no app that opens web pages. Install a browser on it.");
+    }
+  }
+
   close() {}
 }
 
@@ -243,4 +298,4 @@ async function probe() {
   return null;
 }
 
-module.exports = { AndroidTV, probe };
+module.exports = { AndroidTV, probe, shellQuote };

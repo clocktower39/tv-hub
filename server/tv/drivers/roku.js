@@ -33,6 +33,8 @@ const KEYMAP = {
   ...Object.fromEntries(Array.from({ length: 10 }, (_, n) => [`${n}`, `Lit_${n}`])),
 };
 
+const TEXT_KEYS = { backspace: "Backspace", enter: "Enter" };
+
 const tag = (xml, name) =>
   new RegExp(`<${name}>([^<]*)</${name}>`).exec(xml)?.[1]?.trim() || null;
 
@@ -53,8 +55,9 @@ class RokuTV {
     this.saveAuth = save;
   }
 
+  // ECP's port is 8060 unless the saved address names another.
   get base() {
-    return `http://${this.tv.host}:8060`;
+    return `http://${this.tv.host.includes(":") ? this.tv.host : `${this.tv.host}:8060`}`;
   }
 
   get keys() {
@@ -138,12 +141,31 @@ class RokuTV {
     return this.post(`/launch/${encodeURIComponent(appId)}`);
   }
 
+  // Roku types one character per key press, in order.
+  async text(string) {
+    for (const char of string) {
+      await this.post(`/keypress/Lit_${encodeURIComponent(char)}`);
+    }
+  }
+
+  get textKeys() {
+    return Object.keys(TEXT_KEYS);
+  }
+
+  textKey(name) {
+    if (!TEXT_KEYS[name]) throw new Error("No such key.");
+    return this.post(`/keypress/${TEXT_KEYS[name]}`);
+  }
+
+  // No openUrl: a Roku has no web browser.
+
   close() {}
 }
 
 async function probe(host) {
   try {
-    const response = await http(`http://${host}:8060/query/device-info`, { timeout: 2000 });
+    const address = host.includes(":") ? host : `${host}:8060`;
+    const response = await http(`http://${address}/query/device-info`, { timeout: 2000 });
     if (!response.ok) return null;
     const xml = await response.text();
     return {

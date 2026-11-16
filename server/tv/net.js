@@ -1,7 +1,9 @@
 // Small network helpers shared by the drivers: HTTP with a timeout, Wake-on-
 // LAN, and finding a device's MAC address from the Pi's ARP table.
 const dgram = require("dgram");
+const dns = require("dns");
 const fs = require("fs");
+const os = require("os");
 
 async function http(url, { method = "GET", body, timeout = 4000, headers } = {}) {
   const response = await fetch(url, {
@@ -63,4 +65,53 @@ function macFromArp(ip) {
   }
 }
 
-module.exports = { http, wake, normalizeMac, macFromArp };
+// The address of ours that `host` would see us from (the Pi may be on
+// several networks). "Connecting" a UDP socket only picks a route; nothing
+// is sent.
+function localAddressFor(host) {
+  return new Promise((resolve) => {
+    const socket = dgram.createSocket("udp4");
+    const done = (address) => {
+      try {
+        socket.close();
+      } catch {
+        // Already closed.
+      }
+      resolve(address);
+    };
+    socket.once("error", () => done(null));
+    try {
+      socket.connect(9, String(host).replace(/:\d+$/, ""), () => {
+        let address = null;
+        try {
+          address = socket.address().address;
+        } catch {
+          // No route.
+        }
+        done(address && !address.startsWith("127.") ? address : null);
+      });
+    } catch {
+      done(null);
+    }
+  });
+}
+
+// True when `hostname` names this computer: localhost, or a name such as
+// pi.local that resolves to one of our own addresses. A TV can't open
+// either (many TVs don't look up .local names).
+async function isOwnName(hostname) {
+  const name = hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (name === "localhost" || name === "::1" || /^127\./.test(name)) return true;
+  if (/^[\d.]+$/.test(name) || name.includes(":")) return false; // an IP address
+  try {
+    const { address } = await dns.promises.lookup(name);
+    if (address === "::1" || address.startsWith("127.")) return true;
+    return Object.values(os.networkInterfaces())
+      .flat()
+      .some((entry) => entry.address === address);
+  } catch {
+    return false;
+  }
+}
+
+module.exports = { http, wake, normalizeMac, macFromArp, localAddressFor, isOwnName };

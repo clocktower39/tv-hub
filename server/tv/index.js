@@ -16,12 +16,17 @@
 //   GET    /api/tvs/:id/buttons         custom buttons
 //   PUT    /api/tvs/:id/buttons         { buttons }
 //   POST   /api/tvs/:id/run             { buttonId } runs a custom button
+//   POST   /api/tvs/:id/text            { text } types it, or { key } for
+//                                       "backspace" / "enter"
+//   POST   /api/tvs/:id/open            { url } opens a web page on the TV
+//   GET    /api/tvs/:id/schedules       timed buttons + the Pi's clock
+//   PUT    /api/tvs/:id/schedules       { schedules }
 const crypto = require("crypto");
 const express = require("express");
 const store = require("./store");
 const { discover } = require("./discovery");
 const { KEYS, KEY_IDS, unsupportedKey } = require("./keys");
-const { normalizeMac } = require("./net");
+const { normalizeMac, localAddressFor, isOwnName } = require("./net");
 const samsung = require("./drivers/samsung");
 const roku = require("./drivers/roku");
 const lg = require("./drivers/lg");
@@ -40,6 +45,12 @@ const STATUS_TTL_MS = 3_000;
 const MAX_BUTTONS = 48;
 const MAX_STEPS = 20;
 const MAX_WAIT_MS = 10_000;
+const MAX_TEXT = 500;
+const MAX_URL = 500;
+const MAX_SCHEDULES = 24; // per TV
+const SCHEDULE_CHECK_MS = 20_000;
+const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+const ID_PATTERN = /^[\w-]{1,40}$/;
 const HOST_PATTERN = /^[a-zA-Z0-9.-]{1,253}(:\d{1,5})?$/;
 const BUTTON_COLORS = new Set(["default", "accent", "red", "green", "blue", "yellow", "purple"]);
 
@@ -65,6 +76,26 @@ const ERROR_STATUS = {
 const fail = (code, message) => Object.assign(new Error(message), { code });
 const cleanText = (value, max = 40) =>
   typeof value === "string" ? value.replace(/[\u0000-\u001f]/g, "").trim().slice(0, max) : "";
+
+// A web address a TV's browser can be sent to, tidied (spaces and odd
+// characters percent-encoded).
+function cleanUrl(value) {
+  let parsed = null;
+  if (typeof value === "string" && value.trim().length <= MAX_URL) {
+    try {
+      parsed = new URL(value.trim());
+    } catch {
+      // Reported below.
+    }
+  }
+  if (!parsed || !["http:", "https:"].includes(parsed.protocol) || parsed.href.length > MAX_URL * 2) {
+    throw fail("BAD_REQUEST", "That isn't a web address (it should start with http:// or https://).");
+  }
+  return parsed.href;
+}
+
+const two = (number) => String(number).padStart(2, "0");
+const clockTime = (date) => `${two(date.getHours())}:${two(date.getMinutes())}`;
 
 function createTvHub({ io, getCec, cecMode }) {
   const data = store.load();
@@ -134,6 +165,7 @@ function createTvHub({ io, getCec, cecMode }) {
 
   function describe(tv) {
     const Driver = DRIVERS[tv.type];
+    const driver = driverFor(tv);
     return {
       id: tv.id,
       type: tv.type,
@@ -143,8 +175,13 @@ function createTvHub({ io, getCec, cecMode }) {
       model: tv.model || null,
       mac: tv.mac || null,
       paired: tv.type === "roku" || Boolean(tv.auth?.token || tv.auth?.clientKey || tv.auth?.allowed),
-      keys: driverFor(tv).keys,
+      keys: driver.keys,
       apps: true,
+      // What else this kind of TV can do: take typed text (and which extra
+      // typing keys), open a web page.
+      text: typeof driver.text === "function",
+      textKeys: driver.textKeys || [],
+      openUrl: typeof driver.openUrl === "function",
     };
   }
 
@@ -159,6 +196,9 @@ function createTvHub({ io, getCec, cecMode }) {
         paired: true,
         keys: CEC_KEYS,
         apps: false,
+        text: false,
+        textKeys: [],
+        openUrl: false,
       },
       ...data.tvs.map(describe),
     ];
@@ -184,8 +224,39 @@ function createTvHub({ io, getCec, cecMode }) {
     return list;
   }
 
-  // canLaunch is false for HDMI-CEC, which can't open apps.
-  function cleanButtons(input, canLaunch) {
+  // Opens a web page in the TV's browser and returns the address the TV
+  // was given. An address that means "this computer" (localhost, pi.local)
+  // is no use to the TV, so it gets our address on the TV's network.
+  async function openUrl(id, url) {
+    const driver = target(id);
+    if (!driver.openUrl) throw fail("UNSUPPORTED", "This TV can't open web pages.");
+    const parsed = new URL(url);
+    if (await isOwnName(parsed.hostname)) {
+      const address = await localAddressFor(findTv(id).host);
+      if (address) parsed.hostname = address;
+      else if (/^(localhost|127\.|\[::1\])/.test(parsed.hostname)) {
+        throw fail(
+          "BAD_REQUEST",
+          `The TV can't open "${parsed.hostname}". Open TV Hub by the Pi's network address and try again.`
+        );
+      }
+    }
+    await driver.openUrl(parsed.href);
+    return parsed.href;
+  }
+
+  // One piece of typing per TV at a time, so two phones (or two quick
+  // sends) don't mix their letters.
+  const typing = new Map(); // tv id -> promise of the last job
+  function typeInOrder(id, job) {
+    const next = (typing.get(id) || Promise.resolve()).catch(() => {}).then(job);
+    typing.set(id, next);
+    return next;
+  }
+
+  // canLaunch / canOpenUrl: HDMI-CEC can't open apps, and only some TVs
+  // have a web browser.
+  function cleanButtons(input, { canLaunch, canOpenUrl }) {
     if (!Array.isArray(input)) throw fail("BAD_REQUEST", "buttons must be a list");
     return input.slice(0, MAX_BUTTONS).map((button) => {
       const steps = (Array.isArray(button?.steps) ? button.steps : [])
@@ -194,6 +265,10 @@ function createTvHub({ io, getCec, cecMode }) {
           if (step?.type === "key" && KEY_IDS.has(step.key)) return { type: "key", key: step.key };
           if (step?.type === "app" && canLaunch && typeof step.appId === "string" && step.appId.length <= 200) {
             return { type: "app", appId: step.appId, name: cleanText(step.name, 60) };
+          }
+          if (step?.type === "url") {
+            if (!canOpenUrl) throw fail("UNSUPPORTED", "This TV can't open web pages.");
+            return { type: "url", url: cleanUrl(step.url) };
           }
           if (step?.type === "wait") {
             const ms = Math.round(Number(step.ms));
@@ -211,7 +286,7 @@ function createTvHub({ io, getCec, cecMode }) {
         );
       }
       return {
-        id: typeof button.id === "string" && /^[\w-]{1,40}$/.test(button.id)
+        id: typeof button.id === "string" && ID_PATTERN.test(button.id)
           ? button.id
           : crypto.randomUUID(),
         label: cleanText(button.label, 24) || "Button",
@@ -236,12 +311,121 @@ function createTvHub({ io, getCec, cecMode }) {
           if (!driver.launch) throw fail("UNSUPPORTED", "This TV can't open apps.");
           await driver.launch(step.appId);
         }
+        else if (step.type === "url") await openUrl(id, step.url);
         else if (step.type === "wait") await new Promise((resolve) => setTimeout(resolve, step.ms));
       }
     } finally {
       running.delete(runKey);
     }
   }
+
+  // --- Schedules -------------------------------------------------------
+  //
+  // A schedule runs one of a TV's custom buttons at a time of day (the
+  // Pi's clock and time zone) on chosen weekdays (0 = Sunday).
+
+  const schedulesOf = (id) => data.schedules.filter((entry) => entry.tvId === id);
+
+  // What the phone gets: lastFired is the scheduler's own bookkeeping.
+  const publicSchedule = ({ id, buttonId, time, days, enabled, lastRun }) => ({
+    id, buttonId, time, days, enabled, lastRun: lastRun || null,
+  });
+
+  // The Pi's idea of the time, for the schedule screen: a Pi without
+  // internet (on its own hotspot) often has the wrong time.
+  function clock() {
+    const now = new Date();
+    return {
+      now: now.getTime(),
+      time: clockTime(now),
+      day: now.getDay(),
+      zone: Intl.DateTimeFormat().resolvedOptions().timeZone || null,
+    };
+  }
+
+  function cleanSchedules(input, tvId) {
+    if (!Array.isArray(input)) throw fail("BAD_REQUEST", "schedules must be a list");
+    if (input.length > MAX_SCHEDULES) {
+      throw fail("BAD_REQUEST", `A TV can have up to ${MAX_SCHEDULES} schedules.`);
+    }
+    const buttonIds = new Set((data.buttons[tvId] || []).map((button) => button.id));
+    const before = new Map(schedulesOf(tvId).map((entry) => [entry.id, entry]));
+    const used = new Set();
+    return input.map((entry) => {
+      if (!buttonIds.has(entry?.buttonId)) {
+        throw fail("BAD_REQUEST", "A schedule needs one of this TV's saved buttons.");
+      }
+      if (typeof entry.time !== "string" || !TIME_PATTERN.test(entry.time)) {
+        throw fail("BAD_REQUEST", "A schedule needs a time like 07:30.");
+      }
+      const days = [...new Set(Array.isArray(entry.days) ? entry.days : [])]
+        .filter((day) => Number.isInteger(day) && day >= 0 && day <= 6)
+        .sort();
+      if (days.length === 0) throw fail("BAD_REQUEST", "Pick at least one day.");
+      const id =
+        typeof entry.id === "string" && ID_PATTERN.test(entry.id) && !used.has(entry.id)
+          ? entry.id
+          : crypto.randomUUID();
+      used.add(id);
+      const old = before.get(id);
+      return {
+        id,
+        tvId,
+        buttonId: entry.buttonId,
+        time: entry.time,
+        days,
+        enabled: entry.enabled !== false,
+        // Kept from before, never taken from the request.
+        ...(old?.lastFired ? { lastFired: old.lastFired } : {}),
+        ...(old?.lastRun ? { lastRun: old.lastRun } : {}),
+      };
+    });
+  }
+
+  async function fire(schedule, minute) {
+    // Saved before running, so a restart within this minute doesn't run
+    // the button a second time.
+    schedule.lastFired = minute;
+    await persist();
+    let error = null;
+    try {
+      await run(schedule.tvId, schedule.buttonId);
+    } catch (problem) {
+      error = problem.message;
+      console.warn(`TVs: scheduled button failed (${schedule.time}):`, error);
+    }
+    // Looked up again: the list may have been saved anew while this ran.
+    const current = data.schedules.find((entry) => entry.id === schedule.id);
+    if (!current) return;
+    current.lastRun = { at: Date.now(), ok: !error, error };
+    await persist();
+    io.emit("tvs:schedules", { id: current.tvId });
+  }
+
+  // Runs what is due this minute. A minute that passed while the Pi was
+  // off or busy is skipped, not made up for later: a TV switching itself
+  // on an hour late is worse than not at all.
+  function checkSchedules() {
+    const now = new Date();
+    const time = clockTime(now);
+    const minute = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())} ${time}`;
+    for (const schedule of data.schedules) {
+      if (
+        schedule.enabled &&
+        schedule.time === time &&
+        schedule.days.includes(now.getDay()) &&
+        schedule.lastFired !== minute
+      ) {
+        fire(schedule, minute).catch((error) => console.warn("TVs: schedule:", error.message));
+      }
+    }
+  }
+
+  // Three looks a minute, so every minute is seen at least twice.
+  const scheduleTimer = setInterval(checkSchedules, SCHEDULE_CHECK_MS);
+  scheduleTimer.unref();
+  const firstCheck = setTimeout(checkSchedules, 1000);
+  firstCheck.unref();
 
   // --- Routes ----------------------------------------------------------
 
@@ -326,7 +510,9 @@ function createTvHub({ io, getCec, cecMode }) {
       if (index < 0) throw fail("NOT_FOUND", "No such TV.");
       const [tv] = data.tvs.splice(index, 1);
       forget(tv.id);
+      typing.delete(tv.id);
       delete data.buttons[tv.id];
+      data.schedules = data.schedules.filter((entry) => entry.tvId !== tv.id);
       await persist();
       changed();
     })
@@ -398,10 +584,21 @@ function createTvHub({ io, getCec, cecMode }) {
     "/:id/buttons",
     handle(async (req) => {
       const driver = target(req.params.id);
-      data.buttons[req.params.id] = cleanButtons(req.body?.buttons, Boolean(driver.launch));
+      const { id } = req.params;
+      data.buttons[id] = cleanButtons(req.body?.buttons, {
+        canLaunch: Boolean(driver.launch),
+        canOpenUrl: Boolean(driver.openUrl),
+      });
+      // A deleted button takes its schedules with it.
+      const kept = new Set(data.buttons[id].map((button) => button.id));
+      const count = data.schedules.length;
+      data.schedules = data.schedules.filter(
+        (entry) => entry.tvId !== id || kept.has(entry.buttonId)
+      );
       await persist();
-      io.emit("tvs:buttons", { id: req.params.id });
-      return { buttons: data.buttons[req.params.id] };
+      io.emit("tvs:buttons", { id });
+      if (data.schedules.length !== count) io.emit("tvs:schedules", { id });
+      return { buttons: data.buttons[id] };
     })
   );
 
@@ -412,7 +609,65 @@ function createTvHub({ io, getCec, cecMode }) {
     })
   );
 
-  const close = () => drivers.forEach((driver) => driver.close());
+  router.post(
+    "/:id/text",
+    handle(async (req) => {
+      const { id } = req.params;
+      const driver = target(id);
+      if (!driver.text) throw fail("UNSUPPORTED", "This TV can't be typed on from here.");
+      const key = req.body?.key;
+      if (key !== undefined) {
+        if (!driver.textKeys?.includes(key)) throw fail("UNSUPPORTED", "This TV has no such key.");
+        await typeInOrder(id, () => driver.textKey(key));
+        return { key };
+      }
+      if (typeof req.body?.text !== "string") throw fail("BAD_REQUEST", "text is required.");
+      // Whole characters (an emoji is two code units), no control codes.
+      const text = Array.from(req.body.text.replace(/[\u0000-\u001f\u007f]/g, ""))
+        .slice(0, MAX_TEXT)
+        .join("");
+      if (!text) throw fail("BAD_REQUEST", "Nothing to type.");
+      await typeInOrder(id, () => driver.text(text));
+      return { typed: Array.from(text).length };
+    })
+  );
+
+  router.post(
+    "/:id/open",
+    handle(async (req) => ({ url: await openUrl(req.params.id, cleanUrl(req.body?.url)) }))
+  );
+
+  const schedulesReply = (id) => ({
+    schedules: schedulesOf(id).map(publicSchedule),
+    clock: clock(),
+  });
+
+  router.get(
+    "/:id/schedules",
+    handle((req) => {
+      target(req.params.id); // 404s for unknown TVs
+      return schedulesReply(req.params.id);
+    })
+  );
+
+  router.put(
+    "/:id/schedules",
+    handle(async (req) => {
+      const { id } = req.params;
+      target(id);
+      const next = cleanSchedules(req.body?.schedules, id);
+      data.schedules = [...data.schedules.filter((entry) => entry.tvId !== id), ...next];
+      await persist();
+      io.emit("tvs:schedules", { id });
+      return schedulesReply(id);
+    })
+  );
+
+  const close = () => {
+    clearInterval(scheduleTimer);
+    clearTimeout(firstCheck);
+    drivers.forEach((driver) => driver.close());
+  };
   return { router, close };
 }
 
