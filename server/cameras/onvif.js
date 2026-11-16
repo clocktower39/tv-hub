@@ -98,10 +98,10 @@ function security(username, password, offsetMs) {
   return `<s:Header><Security s:mustUnderstand="1" xmlns="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd"><UsernameToken><Username>${escape(username)}</Username><Password Type="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-username-token-profile-1.0#PasswordDigest">${digest}</Password><Nonce EncodingType="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-soap-message-security-1.0#Base64Binary">${nonce.toString("base64")}</Nonce><Created xmlns="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd">${created}</Created></UsernameToken></Security></s:Header>`;
 }
 
-async function soap(url, body, header = "") {
+async function soap(url, body, header = "", timeout = 5000) {
   const response = await http(url, {
     method: "POST",
-    timeout: 5000,
+    timeout,
     headers: { "Content-Type": "application/soap+xml; charset=utf-8" },
     body: `<?xml version="1.0" encoding="UTF-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope">${header}<s:Body xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">${body}</s:Body></s:Envelope>`,
   });
@@ -117,27 +117,63 @@ async function soap(url, body, header = "") {
   return xml;
 }
 
+// Asks the camera the time, which needs no login. Resolves to how far its
+// clock is from this computer's (0 if the answer has no time in it), and
+// throws when nothing that speaks ONVIF answers.
+async function deviceClock(service, timeout) {
+  const xml = await soap(
+    service,
+    '<GetSystemDateAndTime xmlns="http://www.onvif.org/ver10/device/wsdl"/>',
+    "",
+    timeout
+  );
+  if (!/GetSystemDateAndTimeResponse/.test(xml)) {
+    throw new Error("That isn't an ONVIF camera.");
+  }
+  const utc = /<(?:[\w-]+:)?UTCDateTime>([\s\S]*?)<\/(?:[\w-]+:)?UTCDateTime>/.exec(xml)?.[1];
+  if (!utc) return 0;
+  const number = (name) => Number(tag(utc, name));
+  const cameraTime = Date.UTC(
+    number("Year"), number("Month") - 1, number("Day"),
+    number("Hour"), number("Minute"), number("Second")
+  );
+  return Number.isFinite(cameraTime) ? cameraTime - Date.now() : 0;
+}
+
 // How far the camera's clock is from this computer's (0 if it won't say).
 async function clockOffset(service) {
   try {
-    const xml = await soap(
-      service,
-      '<GetSystemDateAndTime xmlns="http://www.onvif.org/ver10/device/wsdl"/>'
-    );
-    const utc = /<(?:[\w-]+:)?UTCDateTime>([\s\S]*?)<\/(?:[\w-]+:)?UTCDateTime>/.exec(xml)?.[1];
-    if (!utc) return 0;
-    const number = (name) => Number(tag(utc, name));
-    const cameraTime = Date.UTC(
-      number("Year"), number("Month") - 1, number("Day"),
-      number("Hour"), number("Minute"), number("Second")
-    );
-    return Number.isFinite(cameraTime) ? cameraTime - Date.now() : 0;
+    return await deviceClock(service);
   } catch {
     return 0;
   }
 }
 
-// Resolves to { url, subUrl } (RTSP addresses without the login in them).
+// Every <prefix:name ...>...</prefix:name> element, each as
+// { attributes, inner }.
+function elements(xml, name) {
+  const pattern = new RegExp(`<((?:[\\w-]+:)?)${name}\\b([^>]*)>([\\s\\S]*?)</\\1${name}>`, "g");
+  return [...xml.matchAll(pattern)].map((match) => ({ attributes: match[2], inner: match[3] }));
+}
+
+// The address of one of the camera's services ("Media", "PTZ") from a
+// GetCapabilities answer, on the host we already know the camera by (some
+// cameras report an address from another network card). Null if not listed.
+function serviceAddress(capabilities, name, service) {
+  const section = elements(capabilities, name)[0]?.inner;
+  const address = section && tag(section, "XAddr");
+  if (!address) return null;
+  try {
+    const reported = new URL(address);
+    reported.hostname = new URL(service).hostname;
+    return reported.toString();
+  } catch {
+    return null;
+  }
+}
+
+// Resolves to { url, subUrl, profileToken }: RTSP addresses without the
+// login in them, and the camera's name for its main stream's profile.
 async function streamAddresses(service, username, password) {
   const offset = await clockOffset(service);
   const header = () => security(username, password, offset);
@@ -181,7 +217,19 @@ async function streamAddresses(service, username, password) {
   const url = await address(tokens[0]);
   if (!url) throw new Error("The camera didn't give a stream address.");
   const subUrl = tokens[1] ? await address(tokens[1]).catch(() => null) : null;
-  return { url, subUrl: subUrl && subUrl !== url ? subUrl : null };
+  return { url, subUrl: subUrl && subUrl !== url ? subUrl : null, profileToken: tokens[0] };
 }
 
-module.exports = { discover, streamAddresses };
+module.exports = {
+  discover,
+  streamAddresses,
+  // For ptz.js.
+  soap,
+  security,
+  deviceClock,
+  elements,
+  serviceAddress,
+  tag,
+  escape,
+  unescape,
+};

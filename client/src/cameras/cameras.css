@@ -51,6 +51,21 @@
 
 .cam-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 4px;
+}
+
+/* Four actions have to fit one row on a phone. */
+.cam-actions .MuiButton-root {
+  min-width: 0;
+  padding-inline: 10px;
+}
+
+/* "Move" in the camera manager: whether the camera can pan / tilt / zoom,
+   and the pad for trying it (PtzPad.jsx). */
+.cam-movement {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }

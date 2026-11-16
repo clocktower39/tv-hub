@@ -19,6 +19,7 @@
 //                                          without Media Source Extensions)
 //
 // Add ?sub=1 to the last three for the camera's small second stream.
+// Moving a camera (/api/cameras/:id/ptz…) is in ./ptz.js.
 const crypto = require("crypto");
 const { execFile } = require("child_process");
 const express = require("express");
@@ -26,6 +27,7 @@ const store = require("./store");
 const onvif = require("./onvif");
 const { CameraFeed } = require("./feed");
 const { PiCamera } = require("../piCamera");
+const { createPtz } = require("./ptz");
 const {
   FFMPEG,
   FFPROBE,
@@ -97,6 +99,7 @@ function createCameras({ io, requireAdmin = open }) {
     if (!camera) throw fail("NOT_FOUND", "No such camera.");
     return camera;
   };
+  const ptz = createPtz({ find, need, persist, changed });
 
   const describe = (camera) => ({
     id: camera.id,
@@ -104,6 +107,8 @@ function createCameras({ io, requireAdmin = open }) {
     host: hostOf(camera),
     hasLogin: Boolean(camera.username),
     hasSub: Boolean(camera.subUrl),
+    // Can it be moved: true, false, or null while nobody has asked it.
+    ptz: ptz.can(camera),
   });
 
   function feed(camera, sub, kind) {
@@ -266,14 +271,25 @@ function createCameras({ io, requireAdmin = open }) {
         }
       } else if (typeof body.service === "string" && /^https?:\/\//.test(body.service)) {
         // Found by the scan: ask the camera itself for its addresses.
+        let service;
+        try {
+          service = new URL(body.service.slice(0, 300));
+        } catch {
+          throw fail("BAD_REQUEST", "That isn't a valid camera address.");
+        }
+        service.username = "";
+        service.password = "";
         const found = await onvif.streamAddresses(
-          body.service.slice(0, 300),
+          service.toString(),
           login.username,
           login.password
         );
         address = {
           url: parseAddress(found.url).url,
           subUrl: found.subUrl ? parseAddress(found.subUrl).url : null,
+          // Kept for moving the camera (see ./ptz.js).
+          service: service.toString(),
+          profileToken: found.profileToken,
         };
       } else {
         throw fail("BAD_REQUEST", "The camera needs an address.");
@@ -320,8 +336,10 @@ function createCameras({ io, requireAdmin = open }) {
       const streamChanged = ["url", "subUrl", "username", "password"].some(
         (key) => key in next && next[key] !== camera[key]
       );
+      const addressChanged = "url" in next && next.url !== camera.url;
       Object.assign(camera, next);
       if (streamChanged) forget(camera.id);
+      if (streamChanged) ptz.reset(camera, { address: addressChanged });
       await persist();
       changed();
       return describe(camera);
@@ -335,6 +353,7 @@ function createCameras({ io, requireAdmin = open }) {
       const camera = need(req.params.id);
       data.cameras.splice(data.cameras.indexOf(camera), 1);
       forget(camera.id);
+      ptz.reset(camera);
       await persist();
       changed();
     })
@@ -389,7 +408,10 @@ function createCameras({ io, requireAdmin = open }) {
   router.get("/:id/stream.mp4", stream("mp4"));
   router.get("/:id/stream.mjpeg", stream("mjpeg"));
 
+  ptz.routes(router);
+
   const close = () => {
+    ptz.close();
     for (const id of new Set([...feeds.keys()].map((key) => key.split("|")[0]))) forget(id);
   };
   // For the System status page: each camera and whether it's being watched.

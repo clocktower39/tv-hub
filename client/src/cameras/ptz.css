@@ -1,0 +1,220 @@
+/* Hold-to-move controls for cameras that pan, tilt or zoom (PtzPad.jsx).
+   A small version of the remote's round d-pad, a zoom rocker beside it and
+   the speed choice. Sized to sit under other controls on a phone. */
+
+.ptz {
+  --ptz-pad: 132px;
+
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.ptz__controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.ptz__pad {
+  position: relative;
+  flex: none;
+  width: var(--ptz-pad);
+  height: var(--ptz-pad);
+  border-radius: 50%;
+  border: 1px solid var(--tvh-border);
+  background:
+    linear-gradient(45deg, transparent calc(50% - 0.5px), var(--tvh-border) 50%, transparent calc(50% + 0.5px)),
+    linear-gradient(-45deg, transparent calc(50% - 0.5px), var(--tvh-border) 50%, transparent calc(50% + 0.5px)),
+    var(--tvh-surface-raised);
+  overflow: hidden;
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--tvh-text) 6%, transparent),
+    0 3px 0 color-mix(in srgb, var(--tvh-bg) 80%, black);
+}
+
+.ptz__pad:focus-visible {
+  outline: 3px solid var(--tvh-accent);
+  outline-offset: 3px;
+}
+
+.ptz__key {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--tvh-text-muted);
+  font: inherit;
+  cursor: pointer;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.ptz__key .MuiSvgIcon-root {
+  font-size: 26px;
+  pointer-events: none;
+}
+
+@media (hover: hover) {
+  .ptz__key:hover {
+    color: var(--tvh-text);
+  }
+}
+
+.ptz__key:active,
+.ptz__key[data-pressed] {
+  background: var(--tvh-surface-pressed);
+  color: var(--tvh-accent);
+}
+
+.ptz__key:focus-visible {
+  outline: none;
+  background: var(--tvh-surface-pressed);
+  color: var(--tvh-accent);
+}
+
+/* Each arrow covers the whole pad, clipped to its quarter, so the full
+   wedge is the touch target. */
+.ptz__arrow {
+  position: absolute;
+  inset: 0;
+}
+
+.ptz__arrow--up {
+  clip-path: polygon(0 0, 100% 0, 50% 50%);
+  align-items: flex-start;
+  padding-top: calc(var(--ptz-pad) * 0.05);
+}
+
+.ptz__arrow--down {
+  clip-path: polygon(0 100%, 100% 100%, 50% 50%);
+  align-items: flex-end;
+  padding-bottom: calc(var(--ptz-pad) * 0.05);
+}
+
+.ptz__arrow--left {
+  clip-path: polygon(0 0, 0 100%, 50% 50%);
+  justify-content: flex-start;
+  padding-left: calc(var(--ptz-pad) * 0.05);
+}
+
+.ptz__arrow--right {
+  clip-path: polygon(100% 0, 100% 100%, 50% 50%);
+  justify-content: flex-end;
+  padding-right: calc(var(--ptz-pad) * 0.05);
+}
+
+.ptz__hub {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: calc(var(--ptz-pad) * 0.34);
+  height: calc(var(--ptz-pad) * 0.34);
+  margin: calc(var(--ptz-pad) * -0.17) 0 0 calc(var(--ptz-pad) * -0.17);
+  border-radius: 50%;
+  background: var(--tvh-surface);
+  box-shadow: 0 0 0 1px var(--tvh-border);
+}
+
+.ptz__hub--home {
+  touch-action: manipulation;
+}
+
+.ptz__hub--home .MuiSvgIcon-root {
+  font-size: 20px;
+}
+
+.ptz__hub--home:active,
+.ptz__hub--home:focus-visible {
+  background: var(--tvh-surface-pressed);
+  box-shadow: 0 0 0 2px var(--tvh-accent);
+}
+
+.ptz__zoom {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  overflow: hidden;
+  border: 1px solid var(--tvh-border);
+  border-radius: 999px;
+  background: var(--tvh-surface-raised);
+  box-shadow: 0 3px 0 color-mix(in srgb, var(--tvh-bg) 80%, black);
+}
+
+.ptz__zoom .ptz__key {
+  width: 46px;
+  height: calc(var(--ptz-pad) / 2 - 1px);
+}
+
+.ptz__zoom .ptz__key + .ptz__key {
+  border-top: 1px solid var(--tvh-border);
+}
+
+.ptz__speed {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 84px;
+  max-width: 120px;
+  overflow: hidden;
+  border: 1px solid var(--tvh-border);
+  border-radius: var(--tvh-radius, 12px);
+}
+
+.ptz__speed-choice {
+  min-height: 36px;
+  margin: 0;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--tvh-text-muted);
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ptz__speed-choice + .ptz__speed-choice {
+  border-top: 1px solid var(--tvh-border);
+}
+
+.ptz__speed-choice[aria-checked="true"] {
+  background: var(--tvh-surface-pressed);
+  color: var(--tvh-accent);
+}
+
+.ptz__speed-choice:focus-visible {
+  outline: 2px solid var(--tvh-accent);
+  outline-offset: -2px;
+}
+
+.ptz__error {
+  flex: 1 1 100%;
+  margin: 0;
+  color: var(--tvh-live);
+  font-size: 0.85rem;
+  line-height: 1.4;
+}
+
+.ptz-note {
+  margin: 0;
+  color: var(--tvh-text-faint);
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+
+.ptz-note__retry {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--tvh-accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}

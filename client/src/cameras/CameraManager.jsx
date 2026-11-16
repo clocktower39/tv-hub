@@ -18,7 +18,8 @@ import {
   VideocamRounded,
 } from "@mui/icons-material";
 import { useServer } from "../context/ServerContext";
-import { camerasApi, snapshotURL } from "./api";
+import { camerasApi, ptzCheck, snapshotURL } from "./api";
+import PtzPad from "./PtzPad";
 import "../Components/remote/tvControls.css";
 import "./cameras.css";
 
@@ -68,6 +69,18 @@ function SavedCamera({ camera, onChanged }) {
   const [test, setTest] = useState(null); // null | "running" | { tone, text }
   const [shot, setShot] = useState({ version: 0, failed: false });
   const path = `/${encodeURIComponent(camera.id)}`;
+  // Can it pan / tilt / zoom: null | "running" | { ptz, message } | { error }
+  const [movement, setMovement] = useState(null);
+
+  const checkMovement = async () => {
+    if (movement && movement !== "running") return setMovement(null);
+    setMovement("running");
+    try {
+      return setMovement(await ptzCheck(apiBase, camera.id));
+    } catch (problem) {
+      return setMovement({ error: problem.message });
+    }
+  };
 
   const runTest = async () => {
     setTest("running");
@@ -100,6 +113,7 @@ function SavedCamera({ camera, onChanged }) {
       }
       await camerasApi(apiBase, path, { method: "PATCH", body });
       setTest(null);
+      setMovement(null);
       setShot((current) => ({ version: current.version + 1, failed: false }));
     });
 
@@ -130,6 +144,9 @@ function SavedCamera({ camera, onChanged }) {
         <Button size="small" onClick={runTest} disabled={test === "running"}>
           {test === "running" ? "Testing…" : "Test"}
         </Button>
+        <Button size="small" onClick={checkMovement} disabled={movement === "running"}>
+          {movement === "running" ? "Asking…" : "Move"}
+        </Button>
         <Button
           size="small"
           startIcon={<EditRounded fontSize="small" />}
@@ -147,6 +164,22 @@ function SavedCamera({ camera, onChanged }) {
         </Button>
       </div>
       {test && test !== "running" && <Alert severity={test.tone}>{test.text}</Alert>}
+      {movement && movement !== "running" && (
+        <div className="cam-movement">
+          {movement.ptz ? (
+            <>
+              <p className="tvc-hint">
+                This camera can be moved. Hold a button to try it; it stops when you let go.
+              </p>
+              <PtzPad cameraId={camera.id} />
+            </>
+          ) : (
+            <Alert severity={movement.error ? "error" : "info"}>
+              {movement.error || movement.message || "This camera can't move."}
+            </Alert>
+          )}
+        </div>
+      )}
       {mode === "edit" && (
         <div className="tvc-saved__form">
           <TextField

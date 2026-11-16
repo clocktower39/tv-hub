@@ -136,6 +136,29 @@ only; delay and replay come back when the TV shows one picture. Click a
 picture on the TV to show it on its own. Cameras with a second, smaller
 stream use that one in multi-view, which is lighter on the TV.
 
+### Moving a camera (pan / tilt / zoom)
+
+Cameras that can turn or zoom, and that speak **ONVIF PTZ**, can be moved
+from a phone: hold an arrow (or the zoom buttons) and the camera moves until
+you let go. To see whether a camera can, tap **Move** on it under
+**Screens → Cameras → Manage**; the pad for trying it appears there.
+
+- ONVIF often has to be turned on in the camera's own settings first, and
+  some brands want a separate ONVIF user. TV Hub logs in with the user name
+  and password saved for the camera.
+- Cameras added from **Found on the network** are asked at the ONVIF address
+  the scan found. Cameras added **by address** are asked at
+  `http://<camera's IP>/onvif/device_service`. If a camera answers ONVIF on
+  another port, list the ports to try in `server/.env`, e.g.
+  `CAMERA_ONVIF_PORTS=80,2020,8899`, and restart TV Hub.
+- The answer is remembered. After turning ONVIF on in the camera (or changing
+  its address or login), tap **Move** again to ask afresh.
+- A camera with no motor (most fixed cameras) says "This camera can't move."
+- The camera stops by itself about half a second after the last request, so
+  a phone that drops off the Wi-Fi mid-move can't leave it turning.
+- Moving a camera isn't behind the admin PIN: like the remote's keys, anyone
+  on the network who can open TV Hub can do it.
+
 Tips:
 
 - Give each camera a fixed IP address in the router, so its address doesn't
