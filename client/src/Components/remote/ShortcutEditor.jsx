@@ -20,8 +20,10 @@ import {
   DeleteOutlineRounded,
   EditRounded,
   KeyboardRounded,
+  LanguageRounded,
   TimerOutlined,
 } from "@mui/icons-material";
+import Schedules from "./Schedules";
 
 const COLORS = ["default", "accent", "red", "green", "blue", "yellow", "purple"];
 const OTHER_APP = "__other__";
@@ -29,22 +31,25 @@ const OTHER_APP = "__other__";
 function stepText(step, keyLabels) {
   if (step.type === "app") return `Open ${step.name || step.appId}`;
   if (step.type === "key") return `Press ${keyLabels.get(step.key) || step.key}`;
+  if (step.type === "url") return `Open ${step.url.replace(/^https?:\/\//, "").replace(/\/$/, "")}`;
   return `Wait ${step.ms / 1000} s`;
 }
 
 const STEP_ICONS = {
   app: <AppsRounded fontSize="small" />,
   key: <KeyboardRounded fontSize="small" />,
+  url: <LanguageRounded fontSize="small" />,
   wait: <TimerOutlined fontSize="small" />,
 };
 
-// Adds one step: an app, a key or a pause.
+// Adds one step: an app, a web page, a key or a pause.
 function StepAdder({ target, keys, apps, onAdd }) {
   const [kind, setKind] = useState(null);
   const [appId, setAppId] = useState("");
   const [otherId, setOtherId] = useState("");
   const [otherName, setOtherName] = useState("");
   const [key, setKey] = useState("");
+  const [url, setUrl] = useState("");
   const [seconds, setSeconds] = useState("2");
   const usableKeys = keys.filter((entry) => target.keys.includes(entry.id));
 
@@ -54,6 +59,7 @@ function StepAdder({ target, keys, apps, onAdd }) {
     setOtherId("");
     setOtherName("");
     setKey("");
+    setUrl("");
   };
 
   const add = () => {
@@ -65,6 +71,7 @@ function StepAdder({ target, keys, apps, onAdd }) {
         onAdd({ type: "app", appId, name: app?.name || appId });
       }
     } else if (kind === "key") onAdd({ type: "key", key });
+    else if (kind === "url") onAdd({ type: "url", url: url.trim() });
     else onAdd({ type: "wait", ms: Math.round(Number(seconds) * 1000) });
     reset();
   };
@@ -75,6 +82,11 @@ function StepAdder({ target, keys, apps, onAdd }) {
         {target.apps && (
           <Button size="small" startIcon={<AppsRounded />} onClick={() => setKind("app")}>
             Open app
+          </Button>
+        )}
+        {target.openUrl && (
+          <Button size="small" startIcon={<LanguageRounded />} onClick={() => setKind("url")}>
+            Open web page
           </Button>
         )}
         <Button size="small" startIcon={<KeyboardRounded />} onClick={() => setKind("key")}>
@@ -90,6 +102,7 @@ function StepAdder({ target, keys, apps, onAdd }) {
   let ready = false;
   if (kind === "app") ready = appId === OTHER_APP ? Boolean(otherId.trim()) : Boolean(appId);
   else if (kind === "key") ready = Boolean(key);
+  else if (kind === "url") ready = /^https?:\/\/\S+$/i.test(url.trim());
   else ready = Number(seconds) > 0 && Number(seconds) <= 10;
 
   return (
@@ -143,6 +156,25 @@ function StepAdder({ target, keys, apps, onAdd }) {
             </MenuItem>
           ))}
         </TextField>
+      )}
+      {kind === "url" && (
+        <>
+          <TextField
+            size="small"
+            type="url"
+            label="Web address"
+            placeholder="https://"
+            helperText="Opens in the TV's web browser."
+            value={url}
+            onChange={(event) => setUrl(event.target.value)}
+            slotProps={{ htmlInput: { maxLength: 500, autoCapitalize: "none" } }}
+          />
+          <div className="tvc-actions tvc-actions--start">
+            <Button size="small" onClick={() => setUrl(`${window.location.origin}/watch`)}>
+              Use TV Hub's Watch screen
+            </Button>
+          </div>
+        </>
       )}
       {kind === "wait" && (
         <TextField
@@ -354,6 +386,7 @@ function ShortcutEditor({ target, keys, apps, buttons, onSave, onClose }) {
           )
         )}
         {error && <Alert severity="error">{error}</Alert>}
+        <Schedules target={target} buttons={buttons} />
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>Cancel</Button>

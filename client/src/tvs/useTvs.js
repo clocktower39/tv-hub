@@ -156,3 +156,48 @@ export function useTvButtons(id) {
   );
   return { buttons: state.id === id ? state.buttons : [], save };
 }
+
+// Timed runs of one TV's buttons, plus the Pi's clock when they were
+// fetched and how far it is from this phone's (skew, in ms; positive when
+// the Pi is ahead).
+export function useTvSchedules(id) {
+  const { apiBase } = useServer();
+  const [state, setState] = useState({ id: null, schedules: [], clock: null, skew: 0 });
+  const accept = useCallback(
+    ({ schedules, clock }) =>
+      setState({ id, schedules, clock, skew: clock ? clock.now - Date.now() : 0 }),
+    [id]
+  );
+  const load = useCallback(() => {
+    if (!id) return;
+    tvApi(apiBase, `/${encodeURIComponent(id)}/schedules`)
+      .then(accept)
+      .catch(() => {});
+  }, [apiBase, id, accept]);
+  useEffect(() => {
+    load();
+  }, [load]);
+  const socket = useAppSocket();
+  useEffect(() => {
+    if (!socket) return undefined;
+    const onSchedules = (event) => {
+      if (event?.id === id) load();
+    };
+    socket.on("tvs:schedules", onSchedules);
+    return () => socket.off("tvs:schedules", onSchedules);
+  }, [socket, id, load]);
+
+  const save = useCallback(
+    async (schedules) => {
+      accept(
+        await tvApi(apiBase, `/${encodeURIComponent(id)}/schedules`, {
+          method: "PUT",
+          body: { schedules },
+        })
+      );
+    },
+    [apiBase, id, accept]
+  );
+  const current = state.id === id ? state : { schedules: [], clock: null, skew: 0 };
+  return { schedules: current.schedules, clock: current.clock, skew: current.skew, save };
+}

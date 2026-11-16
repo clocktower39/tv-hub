@@ -66,6 +66,41 @@ Tips:
   → Open Spotify*. The **Apps** tab's pin icon makes a one-tap shortcut.
 - Keys a TV doesn't have are greyed out on the remote.
 
+### Typing, web pages and timed buttons
+
+| TV | Keyboard | Open a web page |
+| --- | --- | --- |
+| Samsung | Yes, once paired, and only while the TV's on-screen keyboard is open (pick a text box on the TV first) | Yes, once paired (opens the TV's *Internet* app) |
+| LG webOS | Yes, with Delete and Enter | Yes |
+| Roku | Yes, with Delete and Enter | No (a Roku has no web browser) |
+| Android / Google TV | Yes, plain letters, numbers and symbols only (no accents or emoji) | Yes, if a browser app is installed on the TV |
+| HDMI-CEC | No | No |
+
+- **Keyboard** (the chip in front of the shortcuts): type on the phone
+  and tap **Send** instead of steering the TV's on-screen keyboard.
+- **Open TV Hub on this TV** (under the app list on the **Apps** tab)
+  sends the TV's browser to this TV Hub's Watch page, so a smart TV can be
+  a TV Hub screen without a Pi on its HDMI port. The TV gets the address
+  the phone is using; if that is `localhost` or a name like `pi.local`
+  (many TVs can't look those up), the Pi swaps in its own address on the
+  TV's network. TV Hub is served over HTTPS with a self-signed certificate,
+  so the TV's browser warns the first time: choose to continue. A shortcut
+  step **Open web page** does the same for any address.
+- **Schedules** (at the bottom of *Edit shortcuts*) run a saved button at
+  a time of day on chosen weekdays, e.g. *Power on → Wait 5 s → Open TV
+  Hub* at 08:00 on weekdays. They run on the Pi even when no phone is
+  around. A time that passes while the Pi is off is skipped.
+
+**Schedules follow the Pi's clock.** A Pi has no clock battery and sets
+its time from the internet, so on its own hotspot (no internet) the clock
+can be hours or years off after a power cut. The schedule list shows what
+the Pi thinks the time is and warns when it differs from the phone's.
+Check it with `timedatectl`; set it by hand with
+`sudo timedatectl set-ntp false && sudo timedatectl set-time "2026-01-31 18:30:00"`,
+set the time zone with `sudo timedatectl set-timezone Europe/Amsterdam`,
+or fit a clock battery (the Pi 5 has a connector for one; older Pis take
+an RTC add-on board).
+
 ## Network cameras (RTSP)
 
 IP cameras on the same network can be shown on any TV, with the same delay

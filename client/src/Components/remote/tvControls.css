@@ -336,8 +336,20 @@
 
 .tvc-apps-foot {
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
+  gap: 4px 8px;
   padding-top: 12px;
+}
+
+.tvc-apps-note {
+  flex-basis: 100%;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.tvc-hint.tvc-apps-note--bad {
+  color: var(--tvh-live);
 }
 
 /* --- Picker sheet ----------------------------------------------------- */
@@ -662,6 +674,45 @@
 
 .tvc-steps__item .MuiSvgIcon-root:first-child {
   color: var(--tvh-text-faint);
+}
+
+/* --- Keyboard sheet and schedules ------------------------------------ */
+
+.tvc-keyboard {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px 8px 0;
+}
+
+.tvc-days.MuiToggleButtonGroup-root {
+  display: flex;
+}
+
+.tvc-days .MuiToggleButton-root {
+  flex: 1;
+  min-width: 0;
+  font-weight: 700;
+}
+
+.tvc-days .Mui-selected {
+  background: color-mix(in srgb, var(--tvh-accent) 30%, transparent) !important;
+  color: var(--tvh-text) !important;
+}
+
+.tvc-schedule__last {
+  color: var(--tvh-text-faint);
+  font-size: 0.8rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.tvc-schedule__last--bad {
+  color: var(--tvh-live);
+}
+
+.tvc-hint strong {
+  color: var(--tvh-text);
 }
 
 /* --- Keys this TV doesn't have --------------------------------------- */

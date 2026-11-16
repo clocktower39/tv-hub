@@ -1,6 +1,11 @@
 import React, { useState } from "react";
 import { Button, CircularProgress, IconButton } from "@mui/material";
-import { PushPinOutlined, PushPinRounded, RefreshRounded } from "@mui/icons-material";
+import {
+  ConnectedTvRounded,
+  PushPinOutlined,
+  PushPinRounded,
+  RefreshRounded,
+} from "@mui/icons-material";
 import { useServer } from "../../context/ServerContext";
 import { iconURL, tvApi } from "../../tvs/api";
 import { useKeyFeedback } from "./keyFeedback";
@@ -36,6 +41,57 @@ export function AppIcon({ tv, app, size = 56 }) {
     >
       {(app.name || app.id).trim().charAt(0).toUpperCase()}
     </span>
+  );
+}
+
+// Sends the TV's web browser to this TV Hub's Watch page, turning the
+// smart TV into one more TV Hub screen. The address is the one this phone
+// loaded TV Hub from; the server swaps "localhost" or a .local name for
+// the Pi's address on the TV's network, since a TV can't use those.
+function OpenHub({ target }) {
+  const { apiBase } = useServer();
+  const [state, setState] = useState({ busy: false, note: "", failed: false });
+
+  const open = async () => {
+    setState({ busy: true, note: "", failed: false });
+    try {
+      const { url } = await tvApi(apiBase, `/${encodeURIComponent(target.id)}/open`, {
+        method: "POST",
+        body: { url: `${window.location.origin}/watch` },
+      });
+      setState({
+        busy: false,
+        failed: false,
+        note: `Asked the TV to open ${url}${
+          url.startsWith("https:")
+            ? ". If the TV warns about the certificate, choose to continue."
+            : ""
+        }`,
+      });
+    } catch (error) {
+      setState({ busy: false, failed: true, note: error.message });
+    }
+  };
+
+  return (
+    <>
+      <Button
+        size="small"
+        startIcon={state.busy ? <CircularProgress size={14} /> : <ConnectedTvRounded />}
+        onClick={open}
+        disabled={state.busy}
+      >
+        Open TV Hub on this TV
+      </Button>
+      {state.note && (
+        <p
+          className={`tvc-hint tvc-apps-note${state.failed ? " tvc-apps-note--bad" : ""}`}
+          role="status"
+        >
+          {state.note}
+        </p>
+      )}
+    </>
   );
 }
 
@@ -134,6 +190,7 @@ function AppGrid({ target, apps, buttons, onPin }) {
         >
           Refresh apps
         </Button>
+        {target.openUrl && <OpenHub target={target} />}
       </div>
     </div>
   );

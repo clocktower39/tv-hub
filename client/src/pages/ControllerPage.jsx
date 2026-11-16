@@ -28,6 +28,7 @@ import TvManager from "../Components/remote/TvManager";
 import AppGrid from "../Components/remote/AppGrid";
 import Shortcuts from "../Components/remote/Shortcuts";
 import ShortcutEditor from "../Components/remote/ShortcutEditor";
+import TvKeyboard from "../Components/remote/TvKeyboard";
 import { useServer } from "../context/ServerContext";
 import { tvApi } from "../tvs/api";
 import { useTvApps, useTvButtons, useTvStatus, useTvs } from "../tvs/useTvs";
@@ -195,6 +196,7 @@ function RemoteBody() {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [managerOpen, setManagerOpen] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
   const report = useKeyFeedback();
 
   const remoteTarget = useMemo(() => {
@@ -260,6 +262,7 @@ function RemoteBody() {
             target={target}
             buttons={buttons}
             onEdit={() => setEditorOpen(true)}
+            onKeyboard={() => setKeyboardOpen(true)}
           />
         )}
 
@@ -293,6 +296,7 @@ function RemoteBody() {
         onSelect={(id) => {
           tvs.select(id);
           setPickerOpen(false);
+          setKeyboardOpen(false);
           setView("remote");
         }}
         onManage={() => {
@@ -311,6 +315,9 @@ function RemoteBody() {
             setManagerOpen(false);
           }}
         />
+      )}
+      {keyboardOpen && target?.text && (
+        <TvKeyboard target={target} onClose={() => setKeyboardOpen(false)} />
       )}
       {editorOpen && target && (
         <ShortcutEditor
