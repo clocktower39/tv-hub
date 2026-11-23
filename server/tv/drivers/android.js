@@ -141,13 +141,17 @@ class AndroidTV {
         this.connecting = null;
       });
       const out = await this.connecting;
-      if (/failed|unable|refused|cannot/i.test(out)) {
+      // "failed to authenticate" means the TV is there and is showing its
+      // Allow prompt, not that it can't be reached.
+      const asking = /authenticat/i.test(out);
+      if (!asking && /failed|unable|refused|cannot/i.test(out)) {
         throw Object.assign(
           new Error("Can't reach the TV. Turn on Developer options → Network debugging on the TV."),
           { code: "OFFLINE" }
         );
       }
       state = await this.state();
+      if (asking && state !== "device") state = "unauthorized";
     }
     if (state === "unauthorized") {
       throw Object.assign(

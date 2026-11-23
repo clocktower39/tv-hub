@@ -182,7 +182,12 @@ class PiCamera {
       if (this.process !== child) return;
       this.process = null;
       // Some tools exit with an error code when asked to stop; that's fine.
-      if (child.stopRequested) return;
+      if (child.stopRequested) {
+        // Someone started watching while it was being stopped for having
+        // nobody watching: start again for them.
+        if (child.idleStop && this.viewers.size > 0) this.start();
+        return;
+      }
       if (!this.error) {
         const lines = this.stderrTail.trim().split("\n");
         const reason = lines[lines.length - 1] || `exit code ${code}`;
@@ -213,6 +218,7 @@ class PiCamera {
       if (child) {
         console.log(`${this.label}: stopped (nobody watching)`);
         child.stopRequested = true;
+        child.idleStop = true;
         child.kill("SIGTERM");
       }
     }, STOP_AFTER_IDLE_MS);

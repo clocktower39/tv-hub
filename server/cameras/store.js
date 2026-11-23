@@ -24,15 +24,23 @@ let writing = Promise.resolve();
 // file behind.
 function save(data) {
   const text = JSON.stringify(data, null, 2);
-  writing = writing
-    .then(async () => {
-      await fs.promises.mkdir(DATA_DIR, { recursive: true });
-      const temp = `${FILE}.tmp`;
-      await fs.promises.writeFile(temp, text, { mode: 0o600 });
-      await fs.promises.rename(temp, FILE);
-    })
-    .catch((error) => console.error("Cameras: couldn't save:", error.message));
-  return writing;
+  const written = writing.then(async () => {
+    await fs.promises.mkdir(DATA_DIR, { recursive: true });
+    const temp = `${FILE}.tmp`;
+    await fs.promises.writeFile(temp, text, { mode: 0o600 });
+    await fs.promises.rename(temp, FILE);
+  });
+  // The next write waits for this one whether or not it worked.
+  writing = written.catch(() => {});
+  // The caller hears about a failure (a full disk, mostly), so nothing is
+  // reported as saved that would be gone after a restart.
+  return written.catch((error) => {
+    console.error("Cameras: couldn't save:", error.message);
+    throw Object.assign(
+      new Error("Couldn't save that on the Pi. Its disk may be full."),
+      { code: "SAVE_FAILED" }
+    );
+  });
 }
 
 module.exports = { load, save, FILE };

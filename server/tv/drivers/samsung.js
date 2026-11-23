@@ -144,10 +144,12 @@ class SamsungTV {
       if (error.code === "ECONNREFUSED") return this.open(false, timeout);
       throw error;
     });
-    this.ready.catch(() => {
-      this.ready = null;
+    const attempt = this.ready;
+    attempt.catch(() => {
+      // (Not a newer attempt, started after a close() meanwhile.)
+      if (this.ready === attempt) this.ready = null;
     });
-    return this.ready;
+    return attempt;
   }
 
   open(secure, timeout) {

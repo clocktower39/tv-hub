@@ -4,7 +4,8 @@
 
 export const DRAW_COLORS = ["#ffd400", "#ff3b30", "#34c8ff", "#ffffff"];
 const MAX_STROKES = 60;
-const MAX_POINTS = 600;
+// The most points in one stroke; the phone starts a new stroke there.
+export const MAX_POINTS = 600;
 
 function cleanStroke(stroke) {
   if (!stroke || typeof stroke.id !== "string" || !Array.isArray(stroke.points)) return null;

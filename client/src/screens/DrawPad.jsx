@@ -1,7 +1,7 @@
 import React, { useRef, useState } from "react";
 import { Button, Dialog, IconButton } from "@mui/material";
 import { CloseRounded, DeleteOutlineRounded, UndoRounded } from "@mui/icons-material";
-import { DRAW_COLORS, strokePath } from "../watch/drawState";
+import { DRAW_COLORS, MAX_POINTS, strokePath } from "../watch/drawState";
 
 // How often an unfinished stroke is sent, so the TV follows the finger.
 const SEND_EVERY_MS = 90;
@@ -60,7 +60,14 @@ function DrawPad({ snapshot, send, onClose }) {
     if (Math.hypot(point[0] - lastX, point[1] - lastY) < MIN_STEP) return;
     const next = { ...stroke, points: [...stroke.points, point] };
     update(next);
-    publish(next, false);
+    if (next.points.length < MAX_POINTS) {
+      publish(next, false);
+      return;
+    }
+    // As long as a stroke may be: the line carries on as a new stroke from
+    // here, so the TV keeps following it.
+    publish(next, true);
+    update({ id: newId(), color: stroke.color, points: [point] });
   };
 
   const finish = () => {

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   Button,
@@ -616,6 +616,7 @@ function ScreensPage() {
   const scanCode = params.get("code");
   const scanTarget = scanId ? screens?.find((screen) => screen.id === scanId) : null;
   const [scanError, setScanError] = useState("");
+  const scanAttemptRef = useRef(null); // { key, result } for the scan in the address
   useEffect(() => {
     if (!scanId || !connected || screens === null) return undefined;
     let cancelled = false;
@@ -635,10 +636,18 @@ function ScreensPage() {
         clearTimeout(timer);
       };
     }
-    const attempt = isPaired(scanId)
-      ? Promise.resolve({ ok: true })
-      : pair(scanId, scanCode || "");
-    attempt.then((result) => {
+    // One request per scan: this effect runs again whenever a TV reports
+    // its state, and must not ask the TV again each time.
+    const scanKey = `${scanId}|${scanCode || ""}`;
+    if (scanAttemptRef.current?.key !== scanKey) {
+      scanAttemptRef.current = {
+        key: scanKey,
+        result: isPaired(scanId)
+          ? Promise.resolve({ ok: true })
+          : pair(scanId, scanCode || ""),
+      };
+    }
+    scanAttemptRef.current.result.then((result) => {
       if (cancelled) return;
       if (result.ok) {
         link(scanId);

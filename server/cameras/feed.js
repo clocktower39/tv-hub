@@ -187,7 +187,9 @@ class CameraFeed {
     clearTimeout(this.stopTimer);
     this.stopTimer = setTimeout(() => {
       this.stopTimer = null;
-      if (this.viewers.size + this.waiting.size === 0) this.stop();
+      if (this.viewers.size + this.waiting.size > 0) return;
+      if (this.process) this.process.idleStop = true;
+      this.stop();
     }, STOP_AFTER_IDLE_MS);
   }
 
@@ -238,6 +240,12 @@ class CameraFeed {
       // can carry on with this one. Viewers reconnect by themselves.
       for (const viewer of this.viewers) viewer.res.end();
       this.viewers.clear();
+      // Someone asked for the stream while it was being stopped for having
+      // nobody watching: start again for them.
+      if (child.idleStop && this.waiting.size > 0) {
+        this.start();
+        return;
+      }
       for (const waiter of this.waiting) {
         clearTimeout(waiter.timer);
         this.refuse(waiter.res, this.error || "The camera stopped.");
@@ -332,6 +340,8 @@ class CameraFeed {
       if (viewer.res.writableLength > MAX_VIEWER_BACKLOG) {
         this.viewers.delete(viewer);
         viewer.res.destroy();
+        // (Its "close" finds it already gone, so the idle check is here.)
+        this.idleCheck();
         continue;
       }
       viewer.res.write(fragment);

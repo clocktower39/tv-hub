@@ -375,15 +375,18 @@ function createPtz({ find, need, persist, changed }) {
     }
   }
 
+  // Resolves once every camera that was moving has been told to stop.
   function close() {
+    const stops = [];
     for (const [id, state] of states) {
       if (!state.timer) continue;
       clearTimeout(state.timer);
       state.timer = null;
       // Still moving: one last try at stopping it.
       const camera = find(id);
-      if (camera?.ptz?.can) run(camera, { kind: "stop" }).catch(() => {});
+      if (camera?.ptz?.can) stops.push(run(camera, { kind: "stop" }).catch(() => {}));
     }
+    return Promise.all(stops);
   }
 
   function routes(router) {

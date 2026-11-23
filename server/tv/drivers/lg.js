@@ -125,10 +125,12 @@ class LgTV {
           code: "OFFLINE",
         });
       });
-    this.ready.catch(() => {
-      this.ready = null;
+    const attempt = this.ready;
+    attempt.catch(() => {
+      // (Not a newer attempt, started after a close() meanwhile.)
+      if (this.ready === attempt) this.ready = null;
     });
-    return this.ready;
+    return attempt;
   }
 
   open(url, timeout) {

@@ -130,13 +130,20 @@ const cameras = createCameras({ io, requireAdmin, clips });
 app.use("/api/cameras", cameras.router);
 
 // The camera is a child process; don't leave it holding the camera.
+const EXIT_WAIT_MS = 1500;
+let exiting = false;
 for (const signal of ["SIGINT", "SIGTERM", "SIGUSR2"]) {
   process.on(signal, () => {
+    if (exiting) return;
+    exiting = true;
     piCamera.stopNow();
-    cameras.close();
+    const camerasStopped = cameras.close();
     clips.close();
     tvHub.close();
-    process.exit(0);
+    // A camera that was moving gets a moment to be told to stop.
+    const exit = () => process.exit(0);
+    setTimeout(exit, EXIT_WAIT_MS);
+    Promise.resolve(camerasStopped).then(exit, exit);
   });
 }
 

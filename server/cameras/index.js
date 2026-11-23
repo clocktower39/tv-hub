@@ -62,6 +62,7 @@ const ERROR_STATUS = {
   BUSY: 429,
   TOO_BIG: 413,
   DISK_FULL: 507,
+  SAVE_FAILED: 507,
 };
 const cleanText = (value, max = 40) =>
   typeof value === "string" ? value.replace(/[\u0000-\u001f]/g, "").trim().slice(0, max) : "";
@@ -127,7 +128,13 @@ function createCameras({ io, requireAdmin = open, clips = null, dataDir = DATA_D
     if (!camera) throw fail("NOT_FOUND", "No such camera.");
     return camera;
   };
-  const ptz = createPtz({ find, need, persist, changed });
+  const ptz = createPtz({
+    find,
+    need,
+    // Only what the camera said it can do: asked again if it wasn't saved.
+    persist: () => persist().catch(() => {}),
+    changed,
+  });
 
   const describe = (camera) => ({
     id: camera.id,
@@ -465,11 +472,13 @@ function createCameras({ io, requireAdmin = open, clips = null, dataDir = DATA_D
 
   ptz.routes(router);
 
+  // Resolves once any camera that was moving has been told to stop.
   const close = () => {
-    ptz.close();
+    const stopped = ptz.close();
     for (const id of new Set([...feeds.keys()].map((key) => key.split("|")[0]))) forget(id);
     // Stops the recorders; what they recorded stays for the next start.
     recorders.close();
+    return stopped;
   };
   // For the System status page: each camera and whether it's being watched.
   // Never contacts a camera.

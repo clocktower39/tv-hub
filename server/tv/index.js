@@ -81,6 +81,7 @@ const ERROR_STATUS = {
   NOT_FOUND: 404,
   NOT_PAIRED: 409,
   NO_ADB: 501,
+  SAVE_FAILED: 507,
   OFFLINE: 504,
   TIMEOUT: 504,
 };
@@ -144,7 +145,7 @@ function createTvHub({ io, getCec, cecMode, requireAdmin = openToAll }) {
         // Drivers save tokens and MAC addresses they learn.
         save: (patch) => {
           Object.assign(tv, patch);
-          persist();
+          persist().catch(() => {}); // logged by the store
           if (patch.auth) changed();
         },
       });
@@ -433,7 +434,7 @@ function createTvHub({ io, getCec, cecMode, requireAdmin = openToAll }) {
     // Saved before running, so a restart within this minute doesn't run
     // the button a second time.
     schedule.lastFired = minute;
-    await persist();
+    await persist().catch(() => {});
     let error = null;
     try {
       await run(schedule.tvId, schedule.buttonId);
@@ -445,7 +446,7 @@ function createTvHub({ io, getCec, cecMode, requireAdmin = openToAll }) {
     const current = data.schedules.find((entry) => entry.id === schedule.id);
     if (!current) return;
     current.lastRun = { at: Date.now(), ok: !error, error };
-    await persist();
+    await persist().catch(() => {});
     io.emit("tvs:schedules", { id: current.tvId });
   }
 
@@ -539,11 +540,13 @@ function createTvHub({ io, getCec, cecMode, requireAdmin = openToAll }) {
         throw fail("BAD_REQUEST", "That isn't a valid MAC address (like 00:11:22:aa:bb:cc).");
       }
       const name = cleanText(req.body?.name);
+      const host = cleanText(req.body?.host, 260);
+      const moved = Boolean(host) && host !== tv.host;
+      // Everything is checked before anything is changed.
+      if (moved) checkHost(tv.type, host);
       if (name) tv.name = name;
       if (rawMac !== undefined) tv.mac = mac;
-      const host = cleanText(req.body?.host, 260);
-      if (host && host !== tv.host) {
-        checkHost(tv.type, host);
+      if (moved) {
         tv.host = host;
         forget(tv.id);
       }
