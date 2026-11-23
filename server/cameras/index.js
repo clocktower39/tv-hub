@@ -66,6 +66,15 @@ const ERROR_STATUS = {
 const cleanText = (value, max = 40) =>
   typeof value === "string" ? value.replace(/[\u0000-\u001f]/g, "").trim().slice(0, max) : "";
 
+// A login as typed: one with a bare % in it isn't percent-encoded.
+function decodeLogin(text) {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+
 // Checks a stream address and takes any login out of it:
 // { url, username, password }.
 function parseAddress(value) {
@@ -84,8 +93,8 @@ function parseAddress(value) {
   if (!url.hostname) throw fail("BAD_REQUEST", "That isn't a valid camera address.");
   const login = url.username
     ? {
-        username: decodeURIComponent(url.username),
-        password: decodeURIComponent(url.password),
+        username: decodeLogin(url.username),
+        password: decodeLogin(url.password),
       }
     : {};
   url.username = "";

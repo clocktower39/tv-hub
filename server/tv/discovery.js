@@ -55,8 +55,16 @@ function ssdp(timeoutMs) {
             `ST: ${st}\r\n\r\n`
         );
         // Twice: UDP on Wi-Fi drops packets.
-        socket.send(search, 1900, "239.255.255.250");
-        setTimeout(() => socket.send(search, 1900, "239.255.255.250", () => {}), 300);
+        // (A send on a socket that an error has already closed throws.)
+        const send = () => {
+          try {
+            socket.send(search, 1900, "239.255.255.250", () => {});
+          } catch {
+            // The scan has already ended.
+          }
+        };
+        send();
+        setTimeout(send, 300);
       }
     });
     setTimeout(finish, timeoutMs);

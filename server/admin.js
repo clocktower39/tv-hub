@@ -146,8 +146,10 @@ function createAdmin({ dataDir = DATA_DIR } = {}) {
     const address = clientAddress(req);
     checkNotLocked(address);
     // Hash whatever was sent, so a malformed PIN takes as long as a wrong one.
-    const key = await scrypt(typeof pin === "string" ? pin : "", saved.salt);
-    if (crypto.timingSafeEqual(key, saved.hash)) return;
+    // (`saved` can change during the hash; check against the one hashed.)
+    const { salt, hash } = saved;
+    const key = await scrypt(typeof pin === "string" ? pin : "", salt);
+    if (crypto.timingSafeEqual(key, hash)) return;
     wrongPins.set(address, [...recentWrongPins(address), Date.now()]);
     throw fail(401, "WRONG_PIN", "Wrong PIN.");
   }
@@ -191,13 +193,25 @@ function createAdmin({ dataDir = DATA_DIR } = {}) {
     handle((req) => ({ pinSet: pinSet(), unlocked: !pinSet() || tokenValid(req) }))
   );
 
+  // Unlocks and PIN changes run one at a time: two phones setting a PIN at
+  // once can't both pass the "no PIN yet" check, and an unlock can't finish
+  // against a PIN that was changed while it was being checked.
+  let changing = Promise.resolve();
+  const inTurn = (fn) => {
+    const result = changing.then(fn);
+    changing = result.catch(() => {});
+    return result;
+  };
+
   router.post(
     "/unlock",
-    handle(async (req) => {
-      if (!pinSet()) throw fail(400, "NO_PIN", "No admin PIN is set.");
-      await verifyPin(req, req.body?.pin);
-      return { token: newToken(), expiresIn: TOKEN_TTL_MS / 1000 };
-    })
+    handle((req) =>
+      inTurn(async () => {
+        if (!pinSet()) throw fail(400, "NO_PIN", "No admin PIN is set.");
+        await verifyPin(req, req.body?.pin);
+        return { token: newToken(), expiresIn: TOKEN_TTL_MS / 1000 };
+      })
+    )
   );
 
   router.post(
@@ -208,17 +222,7 @@ function createAdmin({ dataDir = DATA_DIR } = {}) {
     })
   );
 
-  // One change at a time, so two phones setting a PIN at once can't both
-  // pass the "no PIN yet" check.
-  let changing = Promise.resolve();
-  router.post(
-    "/pin",
-    handle((req) => {
-      const result = changing.then(() => changePin(req));
-      changing = result.catch(() => {});
-      return result;
-    })
-  );
+  router.post("/pin", handle((req) => inTurn(() => changePin(req))));
 
   async function changePin(req) {
     const pin = req.body?.pin ?? "";

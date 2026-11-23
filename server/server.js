@@ -220,7 +220,9 @@ const isId = (value) =>
 // screenId -> key, saved to disk so a restart doesn't let another device
 // claim a known TV's id before the real TV reconnects.
 const SCREEN_KEYS_FILE = path.join(DATA_DIR, "screens.json");
-const screenKeys = new Map(loadScreenKeys());
+const MAX_SCREEN_KEYS = 200;
+const MAX_NEW_SCREENS_PER_SOCKET = 5;
+const screenKeys = new Map(loadScreenKeys().slice(-MAX_SCREEN_KEYS));
 let savingKeys = Promise.resolve();
 
 function loadScreenKeys() {
@@ -338,8 +340,23 @@ io.on("connection", (socket) => {
       socket.emit("screen:rejected", { screenId });
       return;
     }
-    if (!knownKey) {
+    if (knownKey) {
+      // Moved to the end: the list is kept in order of last use.
+      screenKeys.delete(screenId);
       screenKeys.set(screenId, key);
+    } else {
+      // A real TV has one id; this stops one connection filling the list.
+      socket.data.newScreenIds = (socket.data.newScreenIds || 0) + 1;
+      if (socket.data.newScreenIds > MAX_NEW_SCREENS_PER_SOCKET) {
+        socket.emit("screen:rejected", { screenId });
+        return;
+      }
+      screenKeys.set(screenId, key);
+      // Over the limit, the ids unused for longest go (not a TV that's on).
+      for (const id of screenKeys.keys()) {
+        if (screenKeys.size <= MAX_SCREEN_KEYS) break;
+        if (id !== screenId && !screens.has(id)) screenKeys.delete(id);
+      }
       saveScreenKeys();
     }
     if (socket.data.screenId && socket.data.screenId !== screenId) {

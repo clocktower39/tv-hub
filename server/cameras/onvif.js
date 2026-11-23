@@ -59,7 +59,13 @@ function discover(timeout = 2500) {
       const scopes = (tag(xml, "Scopes") || "").split(/\s+/);
       const scope = (kind) => {
         const entry = scopes.find((value) => value.includes(`/${kind}/`));
-        return entry ? decodeURIComponent(entry.split(`/${kind}/`)[1] || "") : null;
+        if (!entry) return null;
+        const text = entry.split(`/${kind}/`)[1] || "";
+        try {
+          return decodeURIComponent(text);
+        } catch {
+          return text; // badly encoded: shown as sent
+        }
       };
       found.set(remote.address, {
         host: remote.address,

@@ -200,7 +200,14 @@ function RemoteBody() {
   const report = useKeyFeedback();
 
   const remoteTarget = useMemo(() => {
-    if (!target) return null;
+    // No TV yet (the list is loading, or didn't load): keys go nowhere,
+    // rather than to the Pi's HDMI TV by default.
+    if (!target) {
+      return {
+        supports: () => true,
+        send: async () => ({ ok: false, message: "Still finding your TVs. Try again in a moment." }),
+      };
+    }
     const keys = new Set(target.keys);
     return {
       supports: (key) => keys.has(key),

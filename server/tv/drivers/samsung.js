@@ -278,6 +278,12 @@ class SamsungTV {
       if (state.online) return undefined;
       return wake(this.tv.mac);
     }
+    if (id === "power-off") {
+      // The TV's power key is a toggle: pressed while the TV is already
+      // off, it would turn it on.
+      const state = await this.info();
+      if (!state.online || state.power !== "on") return undefined;
+    }
     if (id === "power-toggle-function") {
       const state = await this.info();
       if (!state.online) return wake(this.tv.mac);

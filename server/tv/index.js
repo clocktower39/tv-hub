@@ -56,6 +56,14 @@ const SCHEDULE_CHECK_MS = 20_000;
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 const ID_PATTERN = /^[\w-]{1,40}$/;
 const HOST_PATTERN = /^[a-zA-Z0-9.-]{1,253}(:\d{1,5})?$/;
+// These drivers pick the TV's ports themselves.
+const FIXED_PORT_TYPES = new Set(["samsung", "lg"]);
+function checkHost(type, host) {
+  if (!HOST_PATTERN.test(host)) throw fail("BAD_REQUEST", "That isn't a valid address.");
+  if (FIXED_PORT_TYPES.has(type) && host.includes(":")) {
+    throw fail("BAD_REQUEST", "Leave the port off the address for this kind of TV (like 192.168.1.20).");
+  }
+}
 const BUTTON_COLORS = new Set(["default", "accent", "red", "green", "blue", "yellow", "purple"]);
 
 // Keys the Pi's HDMI-CEC link understands.
@@ -499,7 +507,7 @@ function createTvHub({ io, getCec, cecMode, requireAdmin = openToAll }) {
       const { type } = req.body || {};
       const host = cleanText(req.body?.host, 260);
       if (!DRIVERS[type]) throw fail("BAD_REQUEST", "Unknown TV type.");
-      if (!HOST_PATTERN.test(host)) throw fail("BAD_REQUEST", "That isn't a valid address.");
+      checkHost(type, host);
       if (data.tvs.some((tv) => tv.host === host)) throw fail("BAD_REQUEST", "That TV is already added.");
       const probed = await PROBES[type](host).catch(() => null);
       const tv = {
@@ -535,7 +543,7 @@ function createTvHub({ io, getCec, cecMode, requireAdmin = openToAll }) {
       if (rawMac !== undefined) tv.mac = mac;
       const host = cleanText(req.body?.host, 260);
       if (host && host !== tv.host) {
-        if (!HOST_PATTERN.test(host)) throw fail("BAD_REQUEST", "That isn't a valid address.");
+        checkHost(tv.type, host);
         tv.host = host;
         forget(tv.id);
       }

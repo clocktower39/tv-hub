@@ -217,7 +217,7 @@ class CameraRecorder {
       // A run that lasted a while was a working camera that dropped; try
       // again soon. One that keeps failing straight away is asked less often.
       if (Date.now() - this.startedAt > 30_000) this.failures = 0;
-      this.retryLater();
+      this.retryLater(child.retrySeconds);
     });
   }
 
@@ -284,8 +284,9 @@ class CameraRecorder {
     try {
       const stats = await fs.promises.statfs(this.dir);
       if (stats.bavail * stats.bsize < MIN_FREE_BYTES) {
+        // Look again in half a minute, however long this run lasted.
+        if (this.process) this.process.retrySeconds = RETRY_SECONDS[RETRY_SECONDS.length - 1];
         this.interrupt("The Pi's disk is almost full, so recording is paused. Delete some clips.");
-        this.failures = RETRY_SECONDS.length; // look again in half a minute
       }
     } catch {
       // Can't tell on this system.

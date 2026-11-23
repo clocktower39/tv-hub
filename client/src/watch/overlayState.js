@@ -31,12 +31,15 @@ export function loadOverlay() {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
     if (saved?.timer && ["off", "down", "up"].includes(saved.timer.mode)) {
+      const startedAt = Number(saved.timer.startedAt) || 0;
+      // A timer that was running keeps running through a reload.
+      const running =
+        saved.timer.running === true && startedAt > 0 && startedAt <= Date.now();
       state.timer = {
         mode: saved.timer.mode,
         seconds: clampSeconds(saved.timer.seconds),
-        // A reload pauses a running timer where it was.
-        running: false,
-        startedAt: 0,
+        running,
+        startedAt: running ? startedAt : 0,
         elapsedMs: Math.max(0, Number(saved.timer.elapsedMs) || 0),
       };
     }
@@ -61,8 +64,7 @@ export function loadOverlay() {
 
 export function saveOverlay(state) {
   try {
-    const timer = { ...state.timer, elapsedMs: elapsedMs(state.timer, Date.now()) };
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...state, timer }));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   } catch {
     // It just won't survive a reload.
   }
