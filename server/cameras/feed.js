@@ -129,7 +129,9 @@ class CameraFeed {
     this.unplayable = null;
     clearTimeout(this.stopTimer);
     this.stopTimer = null;
-    if (this.init) {
+    // (A stream that is being stopped has nothing more to give: the request
+    // waits for the one started in its place.)
+    if (this.init && !this.process?.stopRequested) {
       this.begin(req, res);
     } else {
       const waiter = { res };
@@ -188,8 +190,7 @@ class CameraFeed {
     this.stopTimer = setTimeout(() => {
       this.stopTimer = null;
       if (this.viewers.size + this.waiting.size > 0) return;
-      if (this.process) this.process.idleStop = true;
-      this.stop();
+      this.stop({ idle: true });
     }, STOP_AFTER_IDLE_MS);
   }
 
@@ -265,11 +266,14 @@ class CameraFeed {
     this.gopBytes = 0;
   }
 
-  stop() {
+  // `idle`: stopped only for having nobody watching, so it starts again
+  // for anyone who asks meanwhile. Any other stop is for good.
+  stop({ idle = false } = {}) {
     clearTimeout(this.stopTimer);
     this.stopTimer = null;
     const child = this.process;
     if (!child) return;
+    child.idleStop = idle;
     child.stopRequested = true;
     child.kill("SIGTERM");
   }

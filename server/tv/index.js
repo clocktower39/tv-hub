@@ -121,6 +121,16 @@ function createTvHub({ io, getCec, cecMode, requireAdmin = openToAll }) {
   const iconCache = new Map(); // `${id}/${app}` -> { type, data }
 
   const persist = () => store.save(data);
+  // Saves, then runs `tell` (which lets the phones know) whether or not the
+  // save worked: a change that couldn't be saved is still in use until the
+  // next restart, so every phone should show it.
+  const persistThen = async (tell) => {
+    try {
+      await persist();
+    } finally {
+      tell();
+    }
+  };
 
   // Forgets what we learned from a TV (after its address changes or it's
   // removed).
@@ -522,8 +532,7 @@ function createTvHub({ io, getCec, cecMode, requireAdmin = openToAll }) {
         addedAt: Date.now(),
       };
       data.tvs.push(tv);
-      await persist();
-      changed();
+      await persistThen(changed);
       return describe(tv);
     })
   );
@@ -550,8 +559,7 @@ function createTvHub({ io, getCec, cecMode, requireAdmin = openToAll }) {
         tv.host = host;
         forget(tv.id);
       }
-      await persist();
-      changed();
+      await persistThen(changed);
       return describe(tv);
     })
   );
@@ -567,8 +575,7 @@ function createTvHub({ io, getCec, cecMode, requireAdmin = openToAll }) {
       typing.delete(tv.id);
       delete data.buttons[tv.id];
       data.schedules = data.schedules.filter((entry) => entry.tvId !== tv.id);
-      await persist();
-      changed();
+      await persistThen(changed);
     })
   );
 
@@ -651,9 +658,10 @@ function createTvHub({ io, getCec, cecMode, requireAdmin = openToAll }) {
       data.schedules = data.schedules.filter(
         (entry) => entry.tvId !== id || kept.has(entry.buttonId)
       );
-      await persist();
-      io.emit("tvs:buttons", { id });
-      if (data.schedules.length !== count) io.emit("tvs:schedules", { id });
+      await persistThen(() => {
+        io.emit("tvs:buttons", { id });
+        if (data.schedules.length !== count) io.emit("tvs:schedules", { id });
+      });
       return { buttons: data.buttons[id] };
     })
   );
@@ -714,8 +722,7 @@ function createTvHub({ io, getCec, cecMode, requireAdmin = openToAll }) {
       target(id);
       const next = cleanSchedules(req.body?.schedules, id);
       data.schedules = [...data.schedules.filter((entry) => entry.tvId !== id), ...next];
-      await persist();
-      io.emit("tvs:schedules", { id });
+      await persistThen(() => io.emit("tvs:schedules", { id }));
       return schedulesReply(id);
     })
   );

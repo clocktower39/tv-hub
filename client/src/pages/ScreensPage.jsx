@@ -618,7 +618,12 @@ function ScreensPage() {
   const [scanError, setScanError] = useState("");
   const scanAttemptRef = useRef(null); // { key, result } for the scan in the address
   useEffect(() => {
-    if (!scanId || !connected || screens === null) return undefined;
+    if (!scanId || !connected) {
+      // A dropped connection may have lost the request: ask again after it.
+      scanAttemptRef.current = null;
+      return undefined;
+    }
+    if (screens === null) return undefined;
     let cancelled = false;
     const finish = (message) => {
       if (cancelled) return;
@@ -648,6 +653,8 @@ function ScreensPage() {
       };
     }
     scanAttemptRef.current.result.then((result) => {
+      // Only kept while it is in flight, so a later scan asks the TV again.
+      if (scanAttemptRef.current?.key === scanKey) scanAttemptRef.current = null;
       if (cancelled) return;
       if (result.ok) {
         link(scanId);

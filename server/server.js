@@ -136,6 +136,10 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGUSR2"]) {
   process.on(signal, () => {
     if (exiting) return;
     exiting = true;
+    // Nothing new from here on: a viewer reconnecting or a phone asking a
+    // camera to move during the wait below would start work again.
+    httpServer.close();
+    httpServer.closeAllConnections?.();
     piCamera.stopNow();
     const camerasStopped = cameras.close();
     clips.close();

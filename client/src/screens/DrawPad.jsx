@@ -1,7 +1,13 @@
 import React, { useRef, useState } from "react";
 import { Button, Dialog, IconButton } from "@mui/material";
 import { CloseRounded, DeleteOutlineRounded, UndoRounded } from "@mui/icons-material";
-import { DRAW_COLORS, MAX_POINTS, strokePath } from "../watch/drawState";
+import {
+  DRAW_COLORS,
+  MAX_POINTS,
+  strokePath,
+  withStroke,
+  withoutLastLine,
+} from "../watch/drawState";
 
 // How often an unfinished stroke is sent, so the TV follows the finger.
 const SEND_EVERY_MS = 90;
@@ -37,17 +43,15 @@ function DrawPad({ snapshot, send, onClose }) {
 
   const update = (stroke) => {
     drawingRef.current = stroke;
-    setStrokes((current) => {
-      const index = current.findIndex((entry) => entry.id === stroke.id);
-      return index >= 0
-        ? current.map((entry, i) => (i === index ? stroke : entry))
-        : [...current, stroke];
-    });
+    // The same list, kept the same way, as the TV has.
+    setStrokes((current) => withStroke(current, stroke));
   };
 
   const onPointerDown = (event) => {
     event.currentTarget.setPointerCapture?.(event.pointerId);
-    const stroke = { id: newId(), color, points: [pointAt(event)] };
+    const id = newId();
+    // (The group ties the parts of one long line together, for Undo.)
+    const stroke = { id, group: id, color, points: [pointAt(event)] };
     update(stroke);
     publish(stroke, true);
   };
@@ -67,7 +71,7 @@ function DrawPad({ snapshot, send, onClose }) {
     // As long as a stroke may be: the line carries on as a new stroke from
     // here, so the TV keeps following it.
     publish(next, true);
-    update({ id: newId(), color: stroke.color, points: [point] });
+    update({ id: newId(), group: stroke.group, color: stroke.color, points: [point] });
   };
 
   const finish = () => {
@@ -77,7 +81,7 @@ function DrawPad({ snapshot, send, onClose }) {
   };
 
   const undo = () => {
-    setStrokes((current) => current.slice(0, -1));
+    setStrokes(withoutLastLine);
     send("draw", { action: "undo" });
   };
 

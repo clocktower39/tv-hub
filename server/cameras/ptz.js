@@ -80,6 +80,7 @@ function candidates(camera) {
 function createPtz({ find, need, persist, changed }) {
   // id -> { offset, miss, checking, busy, next, timer, stale }
   const states = new Map();
+  let closed = false; // the server is stopping: no more commands
   const stateOf = (id) => {
     let state = states.get(id);
     if (!state) {
@@ -347,6 +348,7 @@ function createPtz({ find, need, persist, changed }) {
   }
 
   function submit(id, command) {
+    if (closed) return Promise.reject(fail("BAD_REQUEST", "TV Hub is stopping."));
     const state = stateOf(id);
     clearTimeout(state.timer);
     state.timer = null;
@@ -379,13 +381,12 @@ function createPtz({ find, need, persist, changed }) {
   function close() {
     const stops = [];
     for (const [id, state] of states) {
-      if (!state.timer) continue;
-      clearTimeout(state.timer);
-      state.timer = null;
-      // Still moving: one last try at stopping it.
-      const camera = find(id);
-      if (camera?.ptz?.can) stops.push(run(camera, { kind: "stop" }).catch(() => {}));
+      // Moving (the stop timer is set), or a move is on its way out.
+      if (!state.timer && !state.busy && !state.next) continue;
+      // One last try at stopping it, queued behind any command in flight.
+      if (find(id)?.ptz?.can) stops.push(submit(id, { kind: "stop" }).catch(() => {}));
     }
+    closed = true;
     return Promise.all(stops);
   }
 

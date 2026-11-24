@@ -158,10 +158,15 @@ class SamsungTV {
         rejectUnauthorized: false, // the TV's certificate is self-signed
         handshakeTimeout: 4000,
       });
+      // close() ends attempts still in flight, and one that it has ended
+      // must not become the driver's socket.
+      const opening = (this.opening ??= new Set());
+      opening.add(socket);
       let settled = false;
       const finish = (error) => {
         if (settled) return;
         settled = true;
+        opening.delete(socket);
         clearTimeout(timer);
         if (error) {
           socket.terminate();
@@ -194,6 +199,7 @@ class SamsungTV {
             // that they did.
             this.saveAuth({ auth: { ...this.tv.auth, allowed: true } });
           }
+          if (!opening.has(socket)) return;
           this.socket = socket;
           finish();
         } else if (message.event === "ms.channel.unauthorized") {
@@ -444,6 +450,9 @@ class SamsungTV {
     this.socket?.close();
     this.socket = null;
     this.ready = null;
+    // Attempts still connecting or waiting on the TV's pop-up.
+    for (const socket of this.opening ?? []) socket.terminate();
+    this.opening?.clear();
   }
 }
 

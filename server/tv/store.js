@@ -36,11 +36,14 @@ function save(data) {
   // The next write waits for this one whether or not it worked.
   writing = written.catch(() => {});
   // The caller hears about a failure (a full disk, mostly), so nothing is
-  // reported as saved that would be gone after a restart.
+  // reported as saved that would be gone after a restart. The change itself
+  // stays in use until then.
   return written.catch((error) => {
     console.error("TVs: couldn't save:", error.message);
     throw Object.assign(
-      new Error("Couldn't save that on the Pi. Its disk may be full."),
+      new Error(
+        "That's in use now, but it couldn't be saved on the Pi (its disk may be full), so it will be undone at the next restart."
+      ),
       { code: "SAVE_FAILED" }
     );
   });

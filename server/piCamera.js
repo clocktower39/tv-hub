@@ -226,6 +226,7 @@ class PiCamera {
 
   stopNow() {
     if (!this.process) return;
+    this.process.idleStop = false; // for good, whoever is watching
     this.process.stopRequested = true;
     this.process.kill("SIGTERM");
   }

@@ -122,6 +122,15 @@ function createCameras({ io, requireAdmin = open, clips = null, dataDir = DATA_D
 
   const persist = () => store.save(data);
   const changed = () => io.emit("cameras:changed");
+  // Saves, then tells the phones whether or not the save worked: a change
+  // that couldn't be saved is still in use until the next restart.
+  const persistAndTell = async () => {
+    try {
+      await persist();
+    } finally {
+      changed();
+    }
+  };
   const find = (id) => data.cameras.find((camera) => camera.id === id);
   const need = (id) => {
     const camera = find(id);
@@ -346,8 +355,7 @@ function createCameras({ io, requireAdmin = open, clips = null, dataDir = DATA_D
         addedAt: Date.now(),
       };
       data.cameras.push(camera);
-      await persist();
-      changed();
+      await persistAndTell();
       return describe(camera);
     })
   );
@@ -389,8 +397,7 @@ function createCameras({ io, requireAdmin = open, clips = null, dataDir = DATA_D
       // recording to match the switch.
       if (streamChanged) recorders.forget(camera.id);
       recorders.sync(camera.id);
-      await persist();
-      changed();
+      await persistAndTell();
       return describe(camera);
     })
   );
@@ -404,8 +411,7 @@ function createCameras({ io, requireAdmin = open, clips = null, dataDir = DATA_D
       forget(camera.id);
       ptz.reset(camera);
       recorders.forget(camera.id);
-      await persist();
-      changed();
+      await persistAndTell();
     })
   );
 

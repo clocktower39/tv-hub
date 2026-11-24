@@ -3,7 +3,7 @@
 // across the picture, so it lands on the same spot whatever the TV's size.
 
 export const DRAW_COLORS = ["#ffd400", "#ff3b30", "#34c8ff", "#ffffff"];
-const MAX_STROKES = 60;
+export const MAX_STROKES = 60;
 // The most points in one stroke; the phone starts a new stroke there.
 export const MAX_POINTS = 600;
 
@@ -19,9 +19,30 @@ function cleanStroke(stroke) {
   if (points.length === 0) return null;
   return {
     id: stroke.id.slice(0, 24),
+    // One long line arrives as several strokes with the same group.
+    ...(typeof stroke.group === "string" && stroke.group
+      ? { group: stroke.group.slice(0, 24) }
+      : {}),
     color: DRAW_COLORS.includes(stroke.color) ? stroke.color : DRAW_COLORS[0],
     points,
   };
+}
+
+// The strokes with a stroke added, or put in place of the one with its id.
+export function withStroke(strokes, stroke) {
+  const index = strokes.findIndex((entry) => entry.id === stroke.id);
+  if (index >= 0) return strokes.map((entry, i) => (i === index ? stroke : entry));
+  return [...strokes, stroke].slice(-MAX_STROKES);
+}
+
+// The strokes without the last line drawn: its last stroke and the ones
+// before it in the same group.
+export function withoutLastLine(strokes) {
+  const last = strokes[strokes.length - 1];
+  if (!last) return strokes;
+  let keep = strokes.length - 1;
+  while (last.group && keep > 0 && strokes[keep - 1].group === last.group) keep -= 1;
+  return strokes.slice(0, keep);
 }
 
 // Applies { action: "stroke" | "undo" | "clear", stroke? } to the list of
@@ -33,12 +54,10 @@ export function applyDrawCommand(strokes, command) {
     case "stroke": {
       const stroke = cleanStroke(command.stroke);
       if (!stroke) return strokes;
-      const index = strokes.findIndex((entry) => entry.id === stroke.id);
-      if (index >= 0) return strokes.map((entry, i) => (i === index ? stroke : entry));
-      return [...strokes, stroke].slice(-MAX_STROKES);
+      return withStroke(strokes, stroke);
     }
     case "undo":
-      return strokes.slice(0, -1);
+      return withoutLastLine(strokes);
     case "clear":
       return strokes.length ? [] : strokes;
     default:
